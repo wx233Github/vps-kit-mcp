@@ -275,6 +275,15 @@ bash <(curl -fsSL https://raw.githubusercontent.com/wx233Github/vps-kit-mcp/main
 
 ---
 
+## 开发与测试
+
+- `make`：列出可用任务。
+- `make lint`：shellcheck（error 级）+ 全部 `.sh` 文件的 `bash -n` 语法检查。
+- `make test`：本地跑全部 Bats 用例（包含依赖宿主 `/etc`、systemd 与交互输入的用例）。
+- `make test-ci`：跑 CI 子集，跳过 `tests/ci-skip.list` 里登记的既有失败文件。该清单应随修复逐步清空，不是长期白名单。
+- 持续集成见 [.github/workflows/test.yml](.github/workflows/test.yml)：push 到 `main` 与 pull request 时自动执行 `make lint` 和 `make test-ci`。
+- 单独跑一个文件：`bats tests/nginx_ws_upgrade_map.bats`。
+
 ## 兼容性与权限
 
 - 系统：Debian / Ubuntu（其他发行版请自行评估）

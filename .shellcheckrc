@@ -1,0 +1,5 @@
+# ShellCheck 配置
+shell=bash
+# 仓库大量使用 "source ${SCRIPT_DIR}/lib/*.sh" 动态拼接路径，静态分析无法跟随，避免刷屏告警
+external-sources=false
+disable=SC1090,SC1091
