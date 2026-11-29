@@ -10,7 +10,7 @@ setup() {
 REPO_ROOT="${1}"
 SCRIPT_PATH="${REPO_ROOT}/install.sh"
 LIB_PATH=$(mktemp /tmp/install.menu.exit.lib.XXXXXX.sh)
-sed '$d' "${SCRIPT_PATH}" >"${LIB_PATH}"
+sed -e '$d' -e "s#/opt/vps_install_modules#$REPO_ROOT#g" "${SCRIPT_PATH}" >"${LIB_PATH}"
 
 config_path=$(mktemp /tmp/install.menu.exit.config.XXXXXX.json)
 cat >"${config_path}" <<"JSON"
@@ -27,9 +27,9 @@ cat >"${config_path}" <<"JSON"
 }
 JSON
 
-readlink() { printf "%s\n" "/opt/vps_install_modules/install.sh"; }
+readlink() { printf "%s\n" "$REPO_ROOT/install.sh"; }
 source() {
-  if [ "${1}" = "/opt/vps_install_modules/utils.sh" ]; then
+  if [ "${1}" = "$REPO_ROOT/utils.sh" ]; then
     builtin source "$REPO_ROOT/utils.sh"
     return 0
   fi

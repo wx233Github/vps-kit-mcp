@@ -1,6 +1,10 @@
 #!/usr/bin/env bats
 
 # 渲染 http2 写法按 nginx 版本自适应：< 1.25.1 用旧 listen 写法，>= 1.25.1 用独立指令
+
+setup() {
+  export REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/.." && pwd)"
+}
 _render_http2_conf_for_version() {
   local fake_version="${1:-1.24.0}"
   local tmp_script
@@ -10,7 +14,7 @@ set -euo pipefail
 export HOME="\${HOME:-/root}"
 export PATH="/usr/local/bin:/usr/bin:/bin"
 
-SCRIPT_PATH="/root/项目/vps-kit-mcp/nginx.sh"
+SCRIPT_PATH="\${REPO_ROOT}/nginx.sh"
 LIB_PATH=$(mktemp /tmp/nginx.render.http2.lib.XXXXXX.sh)
 sed '\$d' "\$SCRIPT_PATH" >"\$LIB_PATH"
 

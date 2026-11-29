@@ -8,10 +8,10 @@ setup() {
 	run bash -c '
     set -euo pipefail
     install_lib=$(mktemp /tmp/install.secondary.menu.XXXXXX.sh)
-    sed "\$d" "$REPO_ROOT/install.sh" >"$install_lib"
-    readlink() { printf "%s\n" "/opt/vps_install_modules/install.sh"; }
+    sed -e "\$d" -e "s#/opt/vps_install_modules#$REPO_ROOT#g" "$REPO_ROOT/install.sh" >"$install_lib"
+    readlink() { printf "%s\n" "$REPO_ROOT/install.sh"; }
     source() {
-      if [ "$1" = "/opt/vps_install_modules/utils.sh" ]; then
+      if [ "$1" = "$REPO_ROOT/utils.sh" ]; then
         builtin source "$REPO_ROOT/utils.sh"
         return 0
       fi
@@ -42,10 +42,10 @@ setup() {
 	run bash -c '
     set -euo pipefail
     install_lib=$(mktemp /tmp/install.secondary.classic.XXXXXX.sh)
-    sed "\$d" "$REPO_ROOT/install.sh" >"$install_lib"
-    readlink() { printf "%s\n" "/opt/vps_install_modules/install.sh"; }
+    sed -e "\$d" -e "s#/opt/vps_install_modules#$REPO_ROOT#g" "$REPO_ROOT/install.sh" >"$install_lib"
+    readlink() { printf "%s\n" "$REPO_ROOT/install.sh"; }
     source() {
-      if [ "$1" = "/opt/vps_install_modules/utils.sh" ]; then
+      if [ "$1" = "$REPO_ROOT/utils.sh" ]; then
         builtin source "$REPO_ROOT/utils.sh"
         return 0
       fi
@@ -71,10 +71,10 @@ setup() {
 	run bash -c '
     set -euo pipefail
     install_lib=$(mktemp /tmp/install.secondary.theme.center.XXXXXX.sh)
-    sed "\$d" "$REPO_ROOT/install.sh" >"$install_lib"
-    readlink() { printf "%s\n" "/opt/vps_install_modules/install.sh"; }
+    sed -e "\$d" -e "s#/opt/vps_install_modules#$REPO_ROOT#g" "$REPO_ROOT/install.sh" >"$install_lib"
+    readlink() { printf "%s\n" "$REPO_ROOT/install.sh"; }
     source() {
-      if [ "$1" = "/opt/vps_install_modules/utils.sh" ]; then
+      if [ "$1" = "$REPO_ROOT/utils.sh" ]; then
         builtin source "$REPO_ROOT/utils.sh"
         return 0
       fi
@@ -102,10 +102,10 @@ setup() {
 	run bash -c '
     set -euo pipefail
     install_lib=$(mktemp /tmp/install.secondary.config.XXXXXX.sh)
-    sed "\$d" "$REPO_ROOT/install.sh" >"$install_lib"
-    readlink() { printf "%s\n" "/opt/vps_install_modules/install.sh"; }
+    sed -e "\$d" -e "s#/opt/vps_install_modules#$REPO_ROOT#g" "$REPO_ROOT/install.sh" >"$install_lib"
+    readlink() { printf "%s\n" "$REPO_ROOT/install.sh"; }
     source() {
-      if [ "$1" = "/opt/vps_install_modules/utils.sh" ]; then
+      if [ "$1" = "$REPO_ROOT/utils.sh" ]; then
         builtin source "$REPO_ROOT/utils.sh"
         return 0
       fi
@@ -151,10 +151,10 @@ JSON
 	run bash -c '
     set -euo pipefail
     install_lib=$(mktemp /tmp/install.secondary.classic.shared.XXXXXX.sh)
-    sed "\$d" "$REPO_ROOT/install.sh" >"$install_lib"
-    readlink() { printf "%s\n" "/opt/vps_install_modules/install.sh"; }
+    sed -e "\$d" -e "s#/opt/vps_install_modules#$REPO_ROOT#g" "$REPO_ROOT/install.sh" >"$install_lib"
+    readlink() { printf "%s\n" "$REPO_ROOT/install.sh"; }
     source() {
-      if [ "$1" = "/opt/vps_install_modules/utils.sh" ]; then
+      if [ "$1" = "$REPO_ROOT/utils.sh" ]; then
         builtin source "$REPO_ROOT/utils.sh"
         return 0
       fi
@@ -182,10 +182,10 @@ JSON
 	run bash -c '
     set -euo pipefail
     install_lib=$(mktemp /tmp/install.main.menu.XXXXXX.sh)
-    sed "\$d" "$REPO_ROOT/install.sh" >"$install_lib"
-    readlink() { printf "%s\n" "/opt/vps_install_modules/install.sh"; }
+    sed -e "\$d" -e "s#/opt/vps_install_modules#$REPO_ROOT#g" "$REPO_ROOT/install.sh" >"$install_lib"
+    readlink() { printf "%s\n" "$REPO_ROOT/install.sh"; }
     source() {
-      if [ "$1" = "/opt/vps_install_modules/utils.sh" ]; then
+      if [ "$1" = "$REPO_ROOT/utils.sh" ]; then
         builtin source "$REPO_ROOT/utils.sh"
         return 0
       fi
@@ -224,10 +224,10 @@ JSON
 	run bash -c '
     set -euo pipefail
     install_lib=$(mktemp /tmp/install.main.config.XXXXXX.sh)
-    sed "\$d" "$REPO_ROOT/install.sh" >"$install_lib"
-    readlink() { printf "%s\n" "/opt/vps_install_modules/install.sh"; }
+    sed -e "\$d" -e "s#/opt/vps_install_modules#$REPO_ROOT#g" "$REPO_ROOT/install.sh" >"$install_lib"
+    readlink() { printf "%s\n" "$REPO_ROOT/install.sh"; }
     source() {
-      if [ "$1" = "/opt/vps_install_modules/utils.sh" ]; then
+      if [ "$1" = "$REPO_ROOT/utils.sh" ]; then
         builtin source "$REPO_ROOT/utils.sh"
         return 0
       fi
@@ -283,10 +283,10 @@ JSON
 	run bash -c '
     set -euo pipefail
     install_lib=$(mktemp /tmp/install.status.config.XXXXXX.sh)
-    sed "\$d" "$REPO_ROOT/install.sh" >"$install_lib"
-    readlink() { printf "%s\n" "/opt/vps_install_modules/install.sh"; }
+    sed -e "\$d" -e "s#/opt/vps_install_modules#$REPO_ROOT#g" "$REPO_ROOT/install.sh" >"$install_lib"
+    readlink() { printf "%s\n" "$REPO_ROOT/install.sh"; }
     source() {
-      if [ "$1" = "/opt/vps_install_modules/utils.sh" ]; then
+      if [ "$1" = "$REPO_ROOT/utils.sh" ]; then
         builtin source "$REPO_ROOT/utils.sh"
         return 0
       fi
@@ -341,10 +341,10 @@ JSON
 	run bash -c '
     set -euo pipefail
     install_lib=$(mktemp /tmp/install.schema.default.XXXXXX.sh)
-    sed "\$d" "$REPO_ROOT/install.sh" >"$install_lib"
-    readlink() { printf "%s\n" "/opt/vps_install_modules/install.sh"; }
+    sed -e "\$d" -e "s#/opt/vps_install_modules#$REPO_ROOT#g" "$REPO_ROOT/install.sh" >"$install_lib"
+    readlink() { printf "%s\n" "$REPO_ROOT/install.sh"; }
     source() {
-      if [ "$1" = "/opt/vps_install_modules/utils.sh" ]; then
+      if [ "$1" = "$REPO_ROOT/utils.sh" ]; then
         builtin source "$REPO_ROOT/utils.sh"
         return 0
       fi

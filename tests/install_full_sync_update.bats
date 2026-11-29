@@ -15,11 +15,11 @@ teardown() {
 set -euo pipefail
 SCRIPT_PATH="$REPO_ROOT/install.sh"
 LIB_PATH=$(mktemp /tmp/install.archive.lib.XXXXXX.sh)
-sed '$d' "$SCRIPT_PATH" >"$LIB_PATH"
+sed -e '$d' -e "s#/opt/vps_install_modules#$REPO_ROOT#g" "$SCRIPT_PATH" >"$LIB_PATH"
 
-readlink() { printf '%s\n' "/opt/vps_install_modules/install.sh"; }
+readlink() { printf '%s\n' "$REPO_ROOT/install.sh"; }
 source() {
-  if [ "$1" = "/opt/vps_install_modules/utils.sh" ]; then
+  if [ "$1" = "$REPO_ROOT/utils.sh" ]; then
     builtin source "$REPO_ROOT/utils.sh"
     return 0
   fi
@@ -42,11 +42,11 @@ EOF
 set -euo pipefail
 SCRIPT_PATH="$REPO_ROOT/install.sh"
 LIB_PATH=$(mktemp /tmp/install.update.list.lib.XXXXXX.sh)
-sed '$d' "$SCRIPT_PATH" >"$LIB_PATH"
+sed -e '$d' -e "s#/opt/vps_install_modules#$REPO_ROOT#g" "$SCRIPT_PATH" >"$LIB_PATH"
 
-readlink() { printf '%s\n' "/opt/vps_install_modules/install.sh"; }
+readlink() { printf '%s\n' "$REPO_ROOT/install.sh"; }
 source() {
-  if [ "$1" = "/opt/vps_install_modules/utils.sh" ]; then
+  if [ "$1" = "$REPO_ROOT/utils.sh" ]; then
     builtin source "$REPO_ROOT/utils.sh"
     return 0
   fi
@@ -81,11 +81,11 @@ EOF
 set -euo pipefail
 SCRIPT_PATH="$REPO_ROOT/install.sh"
 LIB_PATH=\$(mktemp /tmp/install.manifest.sidecar.lib.XXXXXX.sh)
-sed '\$d' "\$SCRIPT_PATH" >"\$LIB_PATH"
+sed -e '\$d' -e "s#/opt/vps_install_modules#\$REPO_ROOT#g" "\$SCRIPT_PATH" >"\$LIB_PATH"
 
-readlink() { printf '%s\n' "/opt/vps_install_modules/install.sh"; }
+readlink() { printf '%s\n' "$REPO_ROOT/install.sh"; }
 source() {
-  if [ "\$1" = "/opt/vps_install_modules/utils.sh" ]; then
+  if [ "\$1" = "\$REPO_ROOT/utils.sh" ]; then
     builtin source "$REPO_ROOT/utils.sh"
     return 0
   fi
@@ -110,11 +110,11 @@ EOF
 set -euo pipefail
 SCRIPT_PATH="$REPO_ROOT/install.sh"
 LIB_PATH=\$(mktemp /tmp/install.manifest.core.lib.XXXXXX.sh)
-sed '\$d' "\$SCRIPT_PATH" >"\$LIB_PATH"
+sed -e '\$d' -e "s#/opt/vps_install_modules#\$REPO_ROOT#g" "\$SCRIPT_PATH" >"\$LIB_PATH"
 
-readlink() { printf '%s\n' "/opt/vps_install_modules/install.sh"; }
+readlink() { printf '%s\n' "$REPO_ROOT/install.sh"; }
 source() {
-  if [ "\$1" = "/opt/vps_install_modules/utils.sh" ]; then
+  if [ "\$1" = "\$REPO_ROOT/utils.sh" ]; then
     builtin source "$REPO_ROOT/utils.sh"
     return 0
   fi
@@ -139,11 +139,11 @@ EOF
 set -euo pipefail
 SCRIPT_PATH="$REPO_ROOT/install.sh"
 LIB_PATH=\$(mktemp /tmp/install.sidecar.merge.lib.XXXXXX.sh)
-sed '\$d' "\$SCRIPT_PATH" >"\$LIB_PATH"
+sed -e '\$d' -e "s#/opt/vps_install_modules#\$REPO_ROOT#g" "\$SCRIPT_PATH" >"\$LIB_PATH"
 
-readlink() { printf '%s\n' "/opt/vps_install_modules/install.sh"; }
+readlink() { printf '%s\n' "$REPO_ROOT/install.sh"; }
 source() {
-  if [ "\$1" = "/opt/vps_install_modules/utils.sh" ]; then
+  if [ "\$1" = "\$REPO_ROOT/utils.sh" ]; then
     builtin source "$REPO_ROOT/utils.sh"
     return 0
   fi
