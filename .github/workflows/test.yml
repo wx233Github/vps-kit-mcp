@@ -35,5 +35,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y bats jq
+      # 这些用例会 chown、写 /etc/nginx 与 /var/log，必须以 root 运行
       - name: 运行 make test-ci
-        run: make test-ci
+        run: sudo --preserve-env=PATH make test-ci
