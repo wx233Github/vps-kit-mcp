@@ -153,3 +153,18 @@ teardown() {
   [ "$status" -ne 0 ]
   [[ "$output" == *"无法续期"* ]]
 }
+
+@test "时间戳写不进去时不污染输出" {
+  run bash -c '
+    source "$1"
+    d=$(mktemp -d)
+    trap "rm -rf \"$d\"" EXIT
+    : >"$d/blocker"
+    RELOAD_STAMP_FILE="$d/blocker/stamp"
+    NGINX_RELOAD_NEEDED="true"
+    _nginx_reload_done
+    printf "%s\n" "$NGINX_RELOAD_NEEDED"
+  ' _ "$LIB_PATH"
+  [ "$status" -eq 0 ]
+  [ "$output" = "false" ]
+}

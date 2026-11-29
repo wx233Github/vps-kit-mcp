@@ -300,9 +300,11 @@ _nginx_store_test_result() {
 # 重载成功：清除待重载标记，并记下时间戳（供续签漂移检测比对）
 _nginx_reload_done() {
 	NGINX_RELOAD_NEEDED="false"
-	if [ -n "${RELOAD_STAMP_FILE:-}" ]; then
-		printf '%s\n' "$(date +%s)" >"$RELOAD_STAMP_FILE" 2>/dev/null || true
-	fi
+	[ -n "${RELOAD_STAMP_FILE:-}" ] || return 0
+	# 尽力而为：状态目录首次使用时可能尚未创建，写失败不得干扰重载语义或污染输出
+	mkdir -p "$(dirname "$RELOAD_STAMP_FILE")" 2>/dev/null || true
+	# 2>/dev/null 必须写在 > 前面：文件重定向失败时 bash 把错误打到尚未重定向的 stderr
+	printf '%s\n' "$(date +%s)" 2>/dev/null >"$RELOAD_STAMP_FILE" || true
 }
 
 _nginx_test_cached() {
