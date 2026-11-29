@@ -35,28 +35,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y bats jq
-      - name: 诊断环境（临时）
-        continue-on-error: true
-        run: |
-          bash --version | head -1
-          id
-          ls -ld /opt/vps_install_modules 2>&1 | head -2
-          cat > /tmp/dbg.sh <<'EOS'
-          set -euxo pipefail
-          install_lib=$(mktemp /tmp/sm.XXXXXX.sh)
-          sed '$d' "$REPO_ROOT/install.sh" > "$install_lib"
-          readlink() { printf '%s\n' "/opt/vps_install_modules/install.sh"; }
-          source() { if [ "$1" = "/opt/vps_install_modules/utils.sh" ]; then builtin source "$REPO_ROOT/utils.sh"; return 0; fi; builtin source "$1"; }
-          builtin source "$install_lib"
-          echo SOURCE_OK
-          rm -f "$install_lib"
-          JB_UI_THEME="retro-launcher"
-          primary_items=( "x|W|item|tools/Watchtower.sh|d|automation" )
-          func_items=()
-          render_secondary_menu "TOOLS_MENU" "T" primary_items func_items
-          echo RENDER_OK
-          EOS
-          sudo REPO_ROOT="$PWD" bash /tmp/dbg.sh 2>&1 | tail -40
       # 这些用例会 chown、写 /etc/nginx 与 /var/log，必须以 root 运行
       - name: 运行 make test-ci
         run: sudo --preserve-env=PATH make test-ci
