@@ -248,13 +248,27 @@ teardown() {
     mark="$td/mark"
     : >"$mark"
 
+    # 把事务状态与快照全部指向临时目录，避免依赖宿主的 /var/lib、/etc/nginx
+    export SAFE_PATH_ROOTS=("$td" "${SAFE_PATH_ROOTS[@]}")
+    export TX_WAL_FILE="$td/tx_wal.log"
+    export JSON_BACKUP_DIR="$td/json_backups"
+    mkdir -p "$JSON_BACKUP_DIR"
+
     acquire_project_lock() { printf "%s\n" "acquire" >>"$mark"; return 0; }
     release_project_lock() { printf "%s\n" "release" >>"$mark"; return 0; }
     _save_project_json() { return 0; }
     _write_and_enable_nginx_config() { return 0; }
     control_nginx_reload_if_needed() { return 0; }
+    preflight_hard_gate() { return 0; }
 
+    set +e
     _apply_project_transaction "a.example.com" "{\"domain\":\"a.example.com\"}" "" "standard"
+    rc=$?
+    set -e
+    if [ "$rc" -ne 0 ]; then
+      echo "apply failed: rc=$rc mark=$(tr "\n" "," <"$mark")"
+      exit 1
+    fi
 
     grep -q "^acquire$" "$mark"
     grep -q "^release$" "$mark"
