@@ -77,6 +77,25 @@ fi
 ui_define_manual_fallback_helpers
 ui_define_meta_fallback_helpers
 
+# 证书文件比上一次成功重载更新 → 运行中的 nginx 手上还是旧证书。
+# acme.sh 自带的续期 cron 不经过本面板（Le_ReloadCmd 为空），会静默替换
+# /etc/ssl 下的证书文件；这里负责把这种漂移收尾成一次重载。
+_cert_files_newer_than_last_reload() {
+	local stamp=""
+	stamp=$(cat "${RELOAD_STAMP_FILE:-}" 2>/dev/null || true)
+	[[ "$stamp" =~ ^[0-9]+$ ]] || stamp=0
+	local cert_file mtime
+	# 只算真挂在 nginx 上的项目：cert_only 的证书给其它服务用，重载 nginx 没意义
+	while IFS= read -r cert_file; do
+		[ -n "$cert_file" ] || continue
+		[ -f "$cert_file" ] || continue
+		mtime=$(stat -c %Y "$cert_file" 2>/dev/null || printf '0')
+		[[ "$mtime" =~ ^[0-9]+$ ]] || continue
+		[ "$mtime" -gt "$stamp" ] && return 0
+	done < <(jq -r '.[] | select(.resolved_port != "cert_only") | .cert_file // empty' "$PROJECTS_METADATA_FILE" 2>/dev/null)
+	return 1
+}
+
 check_and_auto_renew_certs() {
 	_generate_op_id
 	if ! acquire_cert_lock; then return 1; fi
@@ -122,10 +141,16 @@ check_and_auto_renew_certs() {
 			fi
 		else printf '%b' "${GREEN}有效期充足${NC}\n"; fi
 		if [ "$should_reload" = "true" ]; then reload_needed="true"; fi
-	done < <(jq -r '.[] | "\(.domain)\1\(.cert_file)\1\(.acme_validation_method)' "$PROJECTS_METADATA_FILE" 2>/dev/null)
+	done < <(jq -r '.[] | "\(.domain)\u0001\(.cert_file)\u0001\(.acme_validation_method)"' "$PROJECTS_METADATA_FILE" 2>/dev/null)
 	unset IFS
 	# 只置位不清零：本函数只负责「本轮有续签就请求重载」，
 	# 调用方（或更早的 render/store 路径）已挂起的重载标记不应在此被抹掉。
+	# 本轮没有自己续期，但证书文件比上次重载还新：说明续期由 acme.sh 原生 cron 完成，
+	# 它不会 reload，这里补上，避免 nginx 一直拿着旧证书。
+	if [ "$reload_needed" != "true" ] && _cert_files_newer_than_last_reload; then
+		log_message WARN "证书文件新于上次重载（可能由 acme.sh 原生续期写入），本轮补一次重载。"
+		reload_needed="true"
+	fi
 	if [ "$reload_needed" = "true" ]; then
 		_nginx_request_reload
 	fi

@@ -15,9 +15,10 @@ teardown() {
   run bash -c '
     set -euo pipefail
     source "$1"
+    _render_menu() { :; }
     prompt_input() { printf "%s\n" "8080"; }
     out=$(_prompt_backend_target_for_project "{}" "")
-    [ "$out" = "local_port	8080" ]
+    [ "$out" = "local_port	8080	8080" ]
   ' _ "$LIB_PATH"
   [ "$status" -eq 0 ]
 }

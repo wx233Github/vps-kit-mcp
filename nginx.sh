@@ -87,6 +87,8 @@ JSON_BACKUP_DIR="/etc/nginx/projects_backups"
 BACKUP_DIR="/root/nginx_ssl_backups"
 CONF_BACKUP_DIR="/etc/nginx/conf_backups"
 TX_WAL_FILE="/var/lib/nginx_ssl_manager/tx_wal.log"
+# 上一次成功重载的时间戳；用于发现「证书已换、nginx 还没重新读取」的漂移
+RELOAD_STAMP_FILE="${RELOAD_STAMP_FILE:-/var/lib/nginx_ssl_manager/last_reload}"
 TG_CONF_FILE="/etc/nginx/tg_notifier.conf"
 GZIP_DISABLE_MARK="/etc/nginx/.gzip_optimize_disabled"
 SAFE_PATH_ROOTS+=("$MCP_TOKEN_DIR")
@@ -215,14 +217,6 @@ LOCK_FILE_LOGROTATE="/var/lock/nginx_ssl_manager_logrotate.lock"
 LOCK_FILE_CRON="/var/lock/nginx_ssl_manager_cron.lock"
 LOCK_FILE_CF="/var/lock/nginx_ssl_manager_cf.lock"
 LOCK_FILE_WAL="/var/lock/nginx_ssl_manager_wal.lock"
-# shellcheck disable=SC2034
-LOCK_FD_HTTP=9
-# shellcheck disable=SC2034
-LOCK_FD_TCP=10
-# shellcheck disable=SC2034
-LOCK_FD_CERT=11
-# shellcheck disable=SC2034
-LOCK_FD_PROJECT=12
 LAST_CERT_ELAPSED=""
 LAST_CERT_CERT=""
 LAST_CERT_KEY=""
@@ -3004,6 +2998,9 @@ configure_tcp_proxy() {
 			_nginx_config_changed
 			control_nginx_reload_if_needed || true
 		fi
+	else
+		log_message ERROR "TCP 配置写入失败，未生效: ${NGINX_STREAM_AVAILABLE_DIR}/tcp_${l_port}.conf"
+		return 1
 	fi
 }
 
@@ -3764,19 +3761,38 @@ _prompt_backend_target_for_project() {
 		type="local_port"
 		port="$target"
 		display_name="$target"
-		if command -v docker &>/dev/null && docker ps --format '{{.Names}}' 2>/dev/null | grep -wq "$target"; then
-			type="docker"
-			port=$(docker inspect "$target" --format '{{range $p, $conf := .NetworkSettings.Ports}}{{range $conf}}{{.HostPort}}{{end}}{{end}}' 2>/dev/null | head -n1 || true)
-			if [ -z "$port" ]; then
-				if ! port=$(prompt_input "未检测到端口,手动输入" "80" "^[0-9]+$" "无效端口" "false"); then
-					return 1
+		local docker_diag=""
+		if command -v docker &>/dev/null; then
+			local running_names="" docker_err=""
+			if running_names=$(docker ps --format '{{.Names}}' 2>&1); then
+				if [[ $'\n'"$running_names"$'\n' == *$'\n'"$target"$'\n'* ]]; then
+					type="docker"
+					port=$(docker inspect "$target" --format '{{range $p, $conf := .NetworkSettings.Ports}}{{range $conf}}{{.HostPort}}{{end}}{{end}}' 2>/dev/null || true)
+					port=${port%%$'\n'*}
+					if [ -z "$port" ]; then
+						if ! port=$(prompt_input "未检测到端口,手动输入" "80" "^[0-9]+$" "无效端口" "false"); then
+							return 1
+						fi
+					fi
+					if ! _is_valid_port "$port"; then
+						log_message ERROR "端口范围无效 (1-65535)。"
+						return 1
+					fi
+					break
 				fi
+				local all_names=""
+				all_names=$(docker ps -a --format '{{.Names}}' 2>/dev/null || true)
+				if [[ $'\n'"$all_names"$'\n' == *$'\n'"$target"$'\n'* ]]; then
+					docker_diag="容器存在但未运行（这里只认 docker ps 里的运行中容器）"
+				else
+					docker_diag="未找到同名容器"
+				fi
+			else
+				docker_err=${running_names%%$'\n'*}
+				docker_diag="docker 不可用：${docker_err:-无法读取容器列表}"
 			fi
-			if ! _is_valid_port "$port"; then
-				log_message ERROR "端口范围无效 (1-65535)。"
-				return 1
-			fi
-			break
+		else
+			docker_diag="本机未安装 docker"
 		fi
 		if [[ "$port" =~ ^[0-9]+$ ]] && _is_valid_port "$port"; then break; fi
 		if _is_valid_http_backend_target "$target"; then
@@ -3788,7 +3804,11 @@ _prompt_backend_target_for_project() {
 			port="$target"
 			break
 		fi
-		log_message ERROR "错误: '$target' 既不是容器、端口，也不是合法的远端目标。" >&2
+		if [ -n "$docker_diag" ]; then
+			log_message ERROR "错误: '$target' 未命中容器（${docker_diag}）。请输入端口（如 8080）、IP:端口，或 docker ps 里运行中的容器名。" >&2
+		else
+			log_message ERROR "错误: '$target' 既不是容器、端口，也不是合法的远端目标（端口需 1-65535，远端需 host:端口）。" >&2
+		fi
 	done
 
 	printf '%s\t%s\t%s\n' "$type" "$port" "$display_name"
@@ -4155,7 +4175,10 @@ _handle_renew_cert() {
 	local d="${1:-}"
 	local p
 	p=$(_get_project_json "$d")
-	[ -z "$p" ] && return
+	if [ -z "$p" ]; then
+		log_message ERROR "项目配置缺失，无法续期: ${d}"
+		return 1
+	fi
 	_generate_op_id
 	_nginx_request_reload
 	if _issue_and_install_certificate "$p" && control_nginx_reload_if_needed; then
