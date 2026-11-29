@@ -215,7 +215,10 @@ _acquire_lock() {
 		lock_file="$LOG_FILE_FALLBACK.lock"
 	fi
 	local lock_fd
-	exec {lock_fd}>"$lock_file" || return 1
+	if ! exec {lock_fd}>"$lock_file"; then
+		log_error "无法打开锁文件: $lock_file"
+		return 1
+	fi
 	if ! flock -n "$lock_fd"; then
 		log_error "已有实例在运行,退出。"
 		return 1
@@ -247,9 +250,14 @@ _release_named_lock() {
 	local owner_var="LOCK_OWNER_PID_${name}"
 	_release_lock "${!file_var:-}" "${!owner_var:-}"
 	local fd="${!fd_var:-}"
+	# 不能给这行挂 2>/dev/null：exec 只做重定向且目标 fd 已关闭时，bash 会把这条临时
+	# 重定向变成进程永久重定向（fd2 进 /dev/null，整个会话的提示全部消失）。关闭未打开的
+	# fd 本身不报错，因此不需要屏蔽 stderr。
 	if [[ "$fd" =~ ^[0-9]+$ ]]; then
-		eval "exec ${fd}>&-" 2>/dev/null || true
+		eval "exec ${fd}>&-"
 	fi
+	# 清空 fd 号：否则重复释放会去关一个已被复用的 fd
+	unset "$fd_var"
 	printf -v "$owner_var" '%s' ""
 	return 0
 }
@@ -289,8 +297,13 @@ _nginx_store_test_result() {
 	NGINX_TEST_CACHE_TS=$(date +%s)
 }
 
-# 重载成功：清除待重载标记
-_nginx_reload_done() { NGINX_RELOAD_NEEDED="false"; }
+# 重载成功：清除待重载标记，并记下时间戳（供续签漂移检测比对）
+_nginx_reload_done() {
+	NGINX_RELOAD_NEEDED="false"
+	if [ -n "${RELOAD_STAMP_FILE:-}" ]; then
+		printf '%s\n' "$(date +%s)" >"$RELOAD_STAMP_FILE" 2>/dev/null || true
+	fi
+}
 
 _nginx_test_cached() {
 	local now
