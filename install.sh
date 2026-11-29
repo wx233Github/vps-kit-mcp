@@ -144,6 +144,31 @@ _manifest_union_into() {
 	done
 }
 
+# 把 manifest 声明的 sidecar 清单并入数组（去重）；模板片段不在此列，
+# 它们由独立流程按 templates/nginx/manifest.json 的 snippet_file 单独下载。
+_manifest_union_sidecar_into() {
+	local array_name="$1"
+	local module="$2"
+	local -n target="$array_name"
+	local rel="" existing=""
+	local list=""
+	list=$(_manifest_module_files "$module" sidecar) || return 0
+	[ -z "$list" ] && return 0
+	while IFS= read -r rel; do
+		[ -z "$rel" ] && continue
+		case "$rel" in
+		templates/*/snippets/*) continue ;;
+		esac
+		for existing in "${target[@]}"; do
+			if [ "$existing" = "$rel" ]; then
+				continue 2
+			fi
+		done
+		target+=("$rel")
+	done <<<"$list"
+	return 0
+}
+
 _collect_core_update_list() {
 	local new_dir="$1"
 	local -a changed=()
@@ -499,6 +524,16 @@ if [ "$REAL_SCRIPT_PATH" != "$FINAL_SCRIPT_PATH" ]; then
 			starter_sudo mv "${temp_file}.unix" "${INSTALL_DIR}/${file_path}" 2>/dev/null || starter_sudo mv "$temp_file" "${INSTALL_DIR}/${file_path}"
 			rm -f "$temp_file" "${temp_file}.unix" 2>/dev/null || true
 		done
+
+		# 根 manifest.json 供安装清单派生（见 _manifest_module_files）；下载失败只降级为内置兜底清单，不阻断安装
+		manifest_tmp="$(mktemp "/tmp/jb_manifest_XXXXXX")" || manifest_tmp=""
+		if [ -n "$manifest_tmp" ] && curl -fsSL --connect-timeout 10 --max-time 30 "${BASE_URL}/manifest.json?_=$(date +%s)" -o "$manifest_tmp" 2>/dev/null; then
+			sed 's/\r$//' <"$manifest_tmp" >"${manifest_tmp}.unix" 2>/dev/null || cp "$manifest_tmp" "${manifest_tmp}.unix"
+			starter_sudo mv "${manifest_tmp}.unix" "${INSTALL_DIR}/manifest.json" 2>/dev/null || true
+		else
+			echo_info "manifest.json 下载失败，将使用内置依赖清单兜底。"
+		fi
+		rm -f "$manifest_tmp" "${manifest_tmp}.unix" 2>/dev/null || true
 
 		starter_require_safe_path_or_die "$FINAL_SCRIPT_PATH" "主脚本权限"
 		starter_require_safe_path_or_die "$UTILS_PATH" "工具库权限"
@@ -1049,22 +1084,8 @@ ensure_module_sidecar_libs() {
 			"templates/nginx/manifest.json"
 			"templates/nginx/manifest.schema.json"
 		)
-		# 以 manifest 声明的 sidecar 清单补充（排除主脚本），模板片段由下方独立流程处理
-		local _mf_list=""
-		local _mf_rel=""
-		if _mf_list=$(_manifest_module_files nginx sidecar) && [ -n "$_mf_list" ]; then
-			while IFS= read -r _mf_rel; do
-				[ -z "$_mf_rel" ] && continue
-				case "$_mf_rel" in
-				templates/nginx/snippets/*) continue ;;
-				esac
-				local _mf_seen=""
-				for _mf_seen in "${required[@]}"; do
-					[ "$_mf_seen" = "$_mf_rel" ] && continue 2
-				done
-				required+=("$_mf_rel")
-			done <<<"$_mf_list"
-		fi
+		# 以 manifest 声明的 sidecar 清单补充（排除主脚本与模板片段）
+		_manifest_union_sidecar_into required nginx || true
 		;;
 	*)
 		return 0

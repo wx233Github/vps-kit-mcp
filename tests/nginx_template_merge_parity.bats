@@ -85,3 +85,16 @@ PAY" ]
   [ "$status" -eq 0 ]
   [ "$output" = "ids=CUR" ]
 }
+
+@test "影响预测与写入路径共用同一套准备与合并入口" {
+  # 结构性防漂移：三条路径（影响预测 / 应用 / 清理）必须都经由共用入口取数
+  run grep -c '_template_prepare_custom_config "\$(jq' "${REPO_ROOT}/lib/template_ops.sh"
+  [ "$status" -eq 0 ]
+  [ "$output" -eq 3 ]
+  run grep -c '_template_merge_custom_config "' "${REPO_ROOT}/lib/template_ops.sh"
+  [ "$status" -eq 0 ]
+  [ "$output" -eq 2 ]
+  run grep -c '_template_cleanup_custom_config "' "${REPO_ROOT}/lib/template_ops.sh"
+  [ "$status" -eq 0 ]
+  [ "$output" -eq 2 ]
+}

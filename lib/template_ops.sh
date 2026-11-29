@@ -40,6 +40,26 @@ _template_cleanup_custom_config() {
 	_normalize_custom_config_text "$cleaned"
 }
 
+# 模板路径共用的输入准备：规范化 → 注释块成对校验 → 非法历史清空。
+# 影响预测与真实写入都必须走这里，否则两条路径会按不同基准判断「是否有变化」。
+# 输出 "<内容>\x1f<状态>"，状态为 ok|cleared|unbalanced：
+#   cleared    历史 custom_config 非法，内容已按空串处理（调用方需同步清空项目元数据）
+#   unbalanced 注释块边界不成对，写入路径应拒绝，预测路径应跳过
+_template_prepare_custom_config() {
+	local raw="${1:-}"
+	local prepared=""
+	prepared=$(_normalize_custom_config_text "$raw")
+	if ! _template_block_marker_balance_ok "$prepared"; then
+		printf '%s\x1f%s\n' "$prepared" "unbalanced"
+		return 0
+	fi
+	if [ -n "$prepared" ] && ! _is_valid_custom_directive_silent "$prepared"; then
+		printf '%s\x1f%s\n' "" "cleared"
+		return 0
+	fi
+	printf '%s\x1f%s\n' "$prepared" "ok"
+}
+
 tm_template_impact_report() {
 	local mode="${1:-}"
 	local apply_mode="${2:-append}"
@@ -94,7 +114,15 @@ tm_template_impact_report() {
 		[ -z "$domain" ] && continue
 		matched=$((matched + 1))
 		cur=$(_get_project_json "$domain")
-		current_custom=$(jq -r '.custom_config // empty' <<<"$cur")
+		local prep_status=""
+		local _tp_impact=""
+		_tp_impact=$(_template_prepare_custom_config "$(jq -r '.custom_config // empty' <<<"$cur")")
+		prep_status="${_tp_impact##*$'\x1f'}"
+		current_custom="${_tp_impact%$'\x1f'*}"
+		if [ "$prep_status" = "unbalanced" ]; then
+			log_message WARN "影响分析 ${domain}: 模板注释块边界不成对，写入会拒绝，本次预测跳过。"
+			continue
+		fi
 		case "$mode" in
 		default | custom)
 			merged_custom=$(_template_merge_custom_config "$current_custom" "$payload" "$apply_mode" "${ids[@]}")
@@ -264,13 +292,16 @@ tm_apply_templates_to_domain() {
 		return 1
 	fi
 
-	current_custom=$(jq -r '.custom_config // empty' <<<"$cur")
-	current_custom=$(_normalize_custom_config_text "$current_custom")
-	if ! _template_block_marker_balance_ok "$current_custom"; then
+	local prep_status=""
+	local _tp_apply=""
+	_tp_apply=$(_template_prepare_custom_config "$(jq -r '.custom_config // empty' <<<"$cur")")
+	prep_status="${_tp_apply##*$'\x1f'}"
+	current_custom="${_tp_apply%$'\x1f'*}"
+	if [ "$prep_status" = "unbalanced" ]; then
 		log_message ERROR "检测到模板注释块边界不成对，已拒绝应用。请先执行模板清理。"
 		return 1
 	fi
-	if [ -n "$current_custom" ] && ! _is_valid_custom_directive_silent "$current_custom"; then
+	if [ "$prep_status" = "cleared" ]; then
 		log_message WARN "检测到历史 custom_config 非法，已自动清空后继续。"
 		cur=$(jq '.custom_config = ""' <<<"$cur")
 		current_custom=""
@@ -356,15 +387,22 @@ tm_cleanup_template_blocks_for_domain() {
 		return 1
 	fi
 
-	current_custom=$(jq -r '.custom_config // empty' <<<"$cur")
-	current_custom=$(_normalize_custom_config_text "$current_custom")
+	local prep_status=""
+	local _tp_cleanup=""
+	_tp_cleanup=$(_template_prepare_custom_config "$(jq -r '.custom_config // empty' <<<"$cur")")
+	prep_status="${_tp_cleanup##*$'\x1f'}"
+	current_custom="${_tp_cleanup%$'\x1f'*}"
+	if [ "$prep_status" = "unbalanced" ]; then
+		log_message ERROR "检测到模板注释块边界不成对，已拒绝自动清理。"
+		return 1
+	fi
+	if [ "$prep_status" = "cleared" ]; then
+		log_message WARN "检测到历史 custom_config 非法，已按空内容处理，无需清理。"
+		return 0
+	fi
 	if [ -z "$current_custom" ]; then
 		log_message INFO "当前项目无 custom_config，跳过清理。"
 		return 0
-	fi
-	if ! _template_block_marker_balance_ok "$current_custom"; then
-		log_message ERROR "检测到模板注释块边界不成对，已拒绝自动清理。"
-		return 1
 	fi
 
 	cleaned_custom=$(_template_cleanup_custom_config "$current_custom" "$clean_mode" "${ids[@]}")

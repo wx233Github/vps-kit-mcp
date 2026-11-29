@@ -143,7 +143,7 @@ cleanup() {
 		rm -f "${TMP_PAYLOAD_FILES[@]}" 2>/dev/null || true
 	fi
 	local _name _file_var _owner_var
-	for _name in HTTP TCP CERT PROJECT LOGROTATE CRON CF WAL; do
+	for _name in "${_NGINX_LOCK_NAMES[@]}"; do
 		_file_var="LOCK_FILE_${_name}"
 		_owner_var="LOCK_OWNER_PID_${_name}"
 		_release_lock "${!_file_var:-}" "${!_owner_var:-}"
@@ -664,7 +664,8 @@ tx_wal_recover() {
 			local old_json
 			old_json=$(cat "${snap[$op]}" 2>/dev/null || true)
 			if [ -n "$old_json" ]; then
-				if _rollback_project_transaction "${domain_map[$op]}" "$old_json" "${mode[$op]:-standard}"; then
+				# WAL 恢复走 render 归属：配置由快照 cp 回写，需保留 render 的自回滚语义
+				if _rollback_project_transaction "${domain_map[$op]}" "$old_json" "${mode[$op]:-standard}" "render"; then
 					ok=$((ok + 1))
 				else
 					fail=$((fail + 1))

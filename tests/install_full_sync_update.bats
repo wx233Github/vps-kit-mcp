@@ -4,6 +4,11 @@ setup() {
 	export REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/.." && pwd)"
 }
 
+teardown() {
+	# 各用例在子 shell 内 mktemp 出的临时库无法在用例体里回收，这里统一清理
+	rm -f /tmp/install.*.lib.*.sh 2>/dev/null || true
+}
+
 @test "build archive url from base_url" {
   tmp_script=$(mktemp /tmp/install.archive.url.XXXXXX.sh)
   cat >"$tmp_script" <<"EOF"
@@ -126,4 +131,41 @@ EOF
   rm -f "$tmp_script"
   [ "$status" -eq 0 ]
   [[ "$output" == *"count=4"* ]]
+}
+
+@test "manifest 派生 sidecar 清单可并入数组并跳过模板片段" {
+  tmp_script=$(mktemp /tmp/install.sidecar.merge.XXXXXX.sh)
+  cat >"$tmp_script" <<EOF
+set -euo pipefail
+SCRIPT_PATH="$REPO_ROOT/install.sh"
+LIB_PATH=\$(mktemp /tmp/install.sidecar.merge.lib.XXXXXX.sh)
+sed '\$d' "\$SCRIPT_PATH" >"\$LIB_PATH"
+
+readlink() { printf '%s\n' "/opt/vps_install_modules/install.sh"; }
+source() {
+  if [ "\$1" = "/opt/vps_install_modules/utils.sh" ]; then
+    builtin source "$REPO_ROOT/utils.sh"
+    return 0
+  fi
+  builtin source "\$1"
+}
+source "\$LIB_PATH"
+
+# 造一个既含硬编码条目、又含新条目与模板片段的 manifest 视图
+_manifest_module_files() {
+  printf '%s\n' "lib/nginx_core.sh" "lib/only_in_manifest.sh" "templates/nginx/snippets/a.conf.tpl"
+}
+declare -a required=("lib/nginx_core.sh")
+_manifest_union_sidecar_into required nginx
+printf 'count=%s\n' "\${#required[@]}"
+printf '%s\n' "\${required[@]}"
+EOF
+  run /bin/bash "$tmp_script"
+  rm -f "$tmp_script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"count=2"* ]]
+  [[ "$output" == *"lib/only_in_manifest.sh"* ]]
+  [[ "$output" != *"snippets"* ]]
+  # 已有条目不得重复
+  [ "$(printf '%s\n' "$output" | grep -c "lib/nginx_core.sh")" -eq 1 ]
 }

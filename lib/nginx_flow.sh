@@ -124,6 +124,8 @@ check_and_auto_renew_certs() {
 		if [ "$should_reload" = "true" ]; then reload_needed="true"; fi
 	done < <(jq -r '.[] | "\(.domain)\1\(.cert_file)\1\(.acme_validation_method)' "$PROJECTS_METADATA_FILE" 2>/dev/null)
 	unset IFS
+	# 只置位不清零：本函数只负责「本轮有续签就请求重载」，
+	# 调用方（或更早的 render/store 路径）已挂起的重载标记不应在此被抹掉。
 	if [ "$reload_needed" = "true" ]; then
 		_nginx_request_reload
 	fi
@@ -359,7 +361,7 @@ _nginx_status_lines() {
 
 # 菜单行定义表：唯一来源。字段顺序 group\x1fid\x1flabel\x1fdesc\x1fcolor
 # group: common(常用操作) / policy(诊断与策略)；color: 空 或 red(危险项)
-# 新增菜单项只改这里，渲染与编号校验都读同一张表。
+# 新增菜单项改这里，并补上对应的 case 分发；编号上限由本表派生，无需再改 "1-N" 字面量。
 _nginx_menu_defs() {
 	printf '%s\n' \
 		"common"$'\x1f'"1"$'\x1f'"配置新网站"$'\x1f'"新建反向代理网站"$'\x1f'"" \
@@ -403,6 +405,9 @@ _nginx_menu_policy_rows() {
 main_menu() {
 	_generate_op_id
 	_ensure_menu_interactive
+	# 菜单编号上限由定义表派生，避免表与提示字面量（原 "1-14"）漂移
+	local _menu_max=""
+	_menu_max=$(_nginx_menu_defs | cut -d$'\x1f' -f2 | sort -n | tail -n1)
 	while true; do
 		_draw_dashboard
 		JB_MENU_CONTEXT="submenu"
@@ -444,7 +449,7 @@ main_menu() {
 			printf '%b' "\n"
 		fi
 		local c
-		if ! c=$(prompt_menu_choice "1-14" "true"); then
+		if ! c=$(prompt_menu_choice "1-${_menu_max:-14}" "true"); then
 			exit 10
 		fi
 		case "$c" in

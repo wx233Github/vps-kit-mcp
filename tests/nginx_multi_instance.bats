@@ -177,6 +177,7 @@ EOF
 @test "配置检查在 pid 共用时输出需关注与 pid 明细" {
   run bash -c '
     source "$1"
+    nginx() { return 0; }
     _nginx_multi_instance_conflicts() { printf "%s\x1f%s\x1f%s\x1f%s\n" 需关注 pid "/run/nginx.pid（1234 与 5678）" ""; }
     _nginx_config_health_status
   ' _ "$LIB_PATH"

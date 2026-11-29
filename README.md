@@ -2,6 +2,8 @@
 
 一个以 Debian/Ubuntu 为主、部分模块兼容更多发行版的 VPS 自动化脚本集合，提供 Docker、Nginx、证书、Watchtower、TCP 优化等常用运维能力。
 
+> 运行环境：Bash ≥ 4.3（脚本内部使用 `local -n` 等 nameref 特性），Debian 9+/Ubuntu 16.04+ 自带的 bash 均满足。
+
 ---
 
 ## 功能概览

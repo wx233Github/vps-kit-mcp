@@ -8,7 +8,8 @@ _get_project_json() {
 # 事务状态机只与这两个函数打交道；回滚归属通过参数显式声明，
 # 不再依赖动态作用域变量在两个模块间隐式传递回滚归属。
 _tx_write_nginx_config() {
-  _write_and_enable_nginx_config "$1" "$2" "transaction"
+  local owner="${3:-transaction}"
+  _write_and_enable_nginx_config "$1" "$2" "$owner"
 }
 
 _tx_remove_nginx_config() {
@@ -245,6 +246,7 @@ _rollback_project_transaction() {
   local domain="${1:-}"
   local old_json="${2:-}"
   local mode="${3:-standard}"
+  local owner="${4:-transaction}"
   local rc=0
   if [ -z "$domain" ]; then return 1; fi
   _tx_emit_marker "ROLLBACK_BEGIN" "domain=${domain}, mode=${mode}" "WARN"
@@ -257,14 +259,16 @@ _rollback_project_transaction() {
 
   if [ "$mode" != "cert_only" ]; then
     if [ -n "$old_json" ]; then
-      if ! _tx_write_nginx_config "$domain" "$old_json"; then rc=1; fi
+      if ! _tx_write_nginx_config "$domain" "$old_json" "$owner"; then rc=1; fi
     else
       if ! _tx_remove_nginx_config "$domain"; then rc=1; fi
     fi
+    # 回滚可能直接删除/重写配置文件（未经 render 标记），必须显式推进代数使缓存失效
+    _nginx_config_changed
+  else
+    # 仅证书回滚，站点配置未改动，无需失效配置缓存，只请求一次重载
+    _nginx_request_reload
   fi
-
-  # 回滚可能直接删除/重写配置文件（未经 render 标记），必须显式推进代数使缓存失效
-  _nginx_config_changed
   if ! control_nginx_reload_if_needed; then rc=1; fi
   if [ "$rc" -ne 0 ]; then
     tx_fail "ROLLBACK_FAILED" "domain=${domain}, mode=${mode}" "${ERR_CFG_VALIDATE:-20}" || true
@@ -375,7 +379,7 @@ _apply_project_transaction() {
   fi
 
   if [ "$rc" -eq 0 ]; then
-    # 配置文件的实际写入由 render 层调用 _nginx_config_changed 标记；
+    # 配置文件的实际写入由 render 层调用 _mark_nginx_conf_changed（_nginx_config_changed 的别名）标记；
     # 此处仅请求重载，避免在“配置未变化”时误推进代数。
     _nginx_request_reload
     if ! control_nginx_reload_if_needed; then

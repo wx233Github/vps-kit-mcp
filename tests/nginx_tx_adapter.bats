@@ -38,7 +38,8 @@ teardown() {
   [ "$output" = "example.com" ]
 }
 
-@test "库代码不再引用 RENDER_ROLLBACK_OWNER 动态作用域变量" {
-  run grep -rn "RENDER_ROLLBACK_OWNER" "${REPO_ROOT}/lib"
+@test "全仓脚本不再引用 RENDER_ROLLBACK_OWNER 动态作用域变量" {
+  # 扫描范围覆盖 lib/ 与根目录脚本（nginx.sh、install.sh 等），排除测试自身
+  run grep -rn --include="*.sh" --exclude-dir=tests "RENDER_ROLLBACK_OWNER" "${REPO_ROOT}"
   [ "$status" -ne 0 ]
 }
