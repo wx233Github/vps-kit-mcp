@@ -41,9 +41,8 @@ jobs:
           set +e
           sudo --preserve-env=PATH make test-ci > /tmp/test-out.log 2>&1
           rc=$?
-          echo "---- 失败用例 ----"
-          grep -E '^not ok' /tmp/test-out.log | head -10 | while IFS= read -r line; do
-            echo "::error title=CI 失败用例::$line"
-          done
           echo "---- make 退出码 $rc ----"
+          grep -A 15 -E '^not ok' /tmp/test-out.log | head -40 | while IFS= read -r line; do
+            echo "::error title=CI失败::${line}"
+          done
           exit $rc
