@@ -37,12 +37,8 @@ jobs:
           sudo apt-get install -y bats jq
       # 这些用例会 chown、写 /etc/nginx 与 /var/log，必须以 root 运行
       - name: 运行 make test-ci
-        run: |
-          set +e
-          sudo --preserve-env=PATH make test-ci > /tmp/test-out.log 2>&1
-          rc=$?
-          echo "---- make 退出码 $rc ----"
-          grep -A 15 -E '^not ok' /tmp/test-out.log | head -40 | while IFS= read -r line; do
-            echo "::error title=CI失败::${line}"
-          done
-          exit $rc
+        run: sudo --preserve-env=PATH make test-ci
+      # 失败时把用例名输出为注解，便于在 PR/提交页直接定位
+      - name: 汇总失败用例
+        if: failure()
+        run: echo "::error title=有测试用例失败::请查看上方「运行 make test-ci」步骤日志中的 not ok 行"
