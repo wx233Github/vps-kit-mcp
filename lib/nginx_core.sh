@@ -757,7 +757,7 @@ _validate_custom_directive_common() {
 
 		directive="${line%%[[:space:]]*}"
 		case "$directive" in
-		client_max_body_size | proxy_read_timeout | proxy_send_timeout | proxy_connect_timeout | send_timeout | keepalive_timeout | add_header | proxy_set_header) ;;
+		client_max_body_size | proxy_read_timeout | proxy_send_timeout | proxy_connect_timeout | send_timeout | keepalive_timeout | add_header | proxy_set_header | proxy_buffering) ;;
 		*)
 			[ "$silent" != "true" ] && log_message ERROR "当前仅允许常用安全指令，拒绝未知指令: ${directive}"
 			return 1

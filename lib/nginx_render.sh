@@ -134,18 +134,68 @@ _apply_nginx_conf_with_validation() {
 	return 0
 }
 
+# WebSocket 升级需要的 $connection_upgrade 必须定义在 http 级。
+# 站点配置落在 ${NGINX_HTTP_CONF_DIR}/<domain>.conf 并被主配置的 http 块 include，
+# 因此把 map 单独写入 ${NGINX_HTTP_CONF_DIR}/00-upgrade-map.conf（字母序最先加载）。
+# 返回 0 表示 map 已可用；非 0 表示不可用，调用方须退回写死 "upgrade" 的兼容模式。
+_ensure_connection_upgrade_map() {
+	local conf_dir="${NGINX_HTTP_CONF_DIR:-/etc/nginx/conf.d}"
+	local map_file="${conf_dir}/00-upgrade-map.conf"
+
+	if [ -f "$map_file" ]; then
+		# 已有同名文件：只在确实定义了 $connection_upgrade 时认可，避免覆盖用户自定义内容
+		if grep -q 'connection_upgrade' "$map_file" 2>/dev/null; then
+			return 0
+		fi
+		log_message WARN "已存在 ${map_file} 但未定义 \$connection_upgrade，保留该文件并退回兼容模式。"
+		return 1
+	fi
+
+	if ! _require_safe_path "$map_file" "写入 WebSocket 升级映射"; then
+		return 1
+	fi
+	mkdir -p "$conf_dir" 2>/dev/null || true
+
+	local tmp_file
+	tmp_file=$(mktemp "${map_file}.tmp.XXXXXX" 2>/dev/null) || return 1
+	{
+		printf '%s\n' "# 由 vps-kit-mcp 自动生成：WebSocket 升级映射，请勿手动修改"
+		printf '%s\n' "# 普通请求 Connection 置空，升级请求置 upgrade，避免普通流量携带 Connection: upgrade"
+		printf '%s\n' 'map $http_upgrade $connection_upgrade {'
+		printf '%s\n' '    default upgrade;'
+		printf '%s\n' "    ''      close;"
+		printf '%s\n' '}'
+	} >"$tmp_file" || { rm -f "$tmp_file"; return 1; }
+	chmod 644 "$tmp_file" 2>/dev/null || true
+	mv "$tmp_file" "$map_file" || { rm -f "$tmp_file"; return 1; }
+
+	# 写入后立即校验整份配置：失败则撤销，避免留下引用未定义变量的坏文件
+	if ! nginx -t >/dev/null 2>&1; then
+		rm -f "$map_file"
+		log_message ERROR "写入 ${map_file} 后 nginx 配置校验失败，已撤销该文件。"
+		return 1
+	fi
+	return 0
+}
+
 _build_proxy_common_directives() {
 	local proxy_host_header="${1:-\$host}"
 	local upstream_scheme="${2:-http}"
+	# 第 3 参为连接头模式：map 用 $connection_upgrade；其余情况写死 "upgrade" 兼容
+	local connection_mode="${3:-upgrade}"
+	local connection_value='"upgrade"'
 	local ssl_server_name_line=""
+	if [ "$connection_mode" = "map" ]; then
+		connection_value='$connection_upgrade'
+	fi
 	if [ "$upstream_scheme" = "https" ]; then
 		ssl_server_name_line=' proxy_ssl_server_name on;'
 	fi
 	cat <<EOF
         proxy_set_header Host ${proxy_host_header}; proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Proto \$scheme;
-        proxy_http_version 1.1; proxy_set_header Upgrade \$http_upgrade; proxy_set_header Connection "upgrade";${ssl_server_name_line}
-        proxy_read_timeout 300s; proxy_send_timeout 300s;
+        proxy_http_version 1.1; proxy_set_header Upgrade \$http_upgrade; proxy_set_header Connection ${connection_value};${ssl_server_name_line}
+        proxy_read_timeout 600s; proxy_send_timeout 600s;
 EOF
 }
 
@@ -201,6 +251,7 @@ _render_proxy_location_block() {
 	local proxy_pass_target="${2:-}"
 	local guard_token="${3:-}"
 	local proxy_host_override="${4:-}"
+	local connection_mode="${5:-${_NGINX_CONNECTION_UPGRADE_MODE:-upgrade}}"
 	local guard_line=""
 	local upstream_scheme="http"
 	if [[ "$proxy_pass_target" =~ ^https:// ]]; then
@@ -214,7 +265,7 @@ _render_proxy_location_block() {
     location ${location_expr} {
 ${guard_line}
         proxy_pass ${proxy_pass_target};
-$(_build_proxy_common_directives "$proxy_host_override" "$upstream_scheme")
+$(_build_proxy_common_directives "$proxy_host_override" "$upstream_scheme" "$connection_mode")
     }
 EOF
 }
@@ -288,6 +339,13 @@ _write_and_enable_nginx_config() {
 		log_message INFO "[DRY-RUN] 跳过站点配置写入: ${domain}"
 		return 0
 	fi
+	# WebSocket 连接头：优先使用 http 级 map，避免普通请求被标 Connection: upgrade；
+	# map 不可用时退回写死的 "upgrade"，保证生成出的配置始终能通过 nginx -t。
+	local _NGINX_CONNECTION_UPGRADE_MODE="upgrade"
+	if _ensure_connection_upgrade_map; then
+		_NGINX_CONNECTION_UPGRADE_MODE="map"
+	fi
+
 	local mcp_protect_cfg=""
 	if [ -n "$mcp_path" ] && [ -n "$mcp_token" ]; then
 		mcp_protect_cfg="$(_render_proxy_location_block "= ${mcp_path}" "$proxy_pass_target" "$mcp_token" "$proxy_host_override")

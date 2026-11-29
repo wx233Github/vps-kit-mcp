@@ -4353,7 +4353,7 @@ _handle_set_custom_config() {
 	_generate_op_id
 	printf '%b' "\n${CYAN}当前自定义配置:${NC}\n${current_val}\n"
 	_render_menu "常用自定义指令（仅 server 级）" \
-		"1. client_max_body_size 10m;       # 调整请求体大小上限（常用于解决 413）" \
+		"1. client_max_body_size 10m;       # 请求体上限（默认不限，常用 10m 解决 413）" \
 		"2. proxy_read_timeout 600s;        # 上游读取超时（长响应场景）" \
 		"3. proxy_send_timeout 600s;        # 向上游发送超时" \
 		"4. proxy_connect_timeout 60s;      # 连接上游超时" \
