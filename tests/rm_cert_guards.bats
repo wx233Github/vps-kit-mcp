@@ -13,10 +13,10 @@ dst = Path(sys.argv[2])
 lines = src.read_text().splitlines()
 trimmed = []
 for line in lines:
-    if line.strip() in {'self_elevate_or_die "$@"', 'parse_dry_run_args "$@"', 'set -- "${RUN_ARGS[@]}"'}:
-        continue
-    if line.startswith('log_info "=============================="'):
+    if line.strip() == 'self_elevate_or_die "$@"':
         break
+    if line.strip() in {'parse_dry_run_args "$@"', 'set -- "${RUN_ARGS[@]}"'}:
+        continue
     trimmed.append(line)
 dst.write_text("\n".join(trimmed) + "\n")
 PY

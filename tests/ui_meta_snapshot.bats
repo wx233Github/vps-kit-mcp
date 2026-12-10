@@ -22,10 +22,11 @@ setup() {
     set -euo pipefail
     source "$REPO_ROOT/utils.sh"
     JB_UI_THEME="retro-launcher"
+    COLUMNS=80
     output=$(ui_render_plain_menu /dev/stdout "Sample Menu" "Line A" "$(ui_meta_focus_line runtime Ready)" "Line B")
     [[ "$output" == *"Sample Menu"* ]]
     [[ "$output" == *"主题: 启动器风格   |   焦点: 运行状态: Ready"* ]]
-    [[ "$output" == *"────────────────────────────────────────────────────────────"* ]]
+    [[ "$output" == *"$(printf '─%.0s' {1..80})"* ]]
   '
 	[ "$status" -eq 0 ]
 }

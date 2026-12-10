@@ -1307,21 +1307,26 @@ ui_render_plain_menu() {
 	local title="$2"
 	shift 2
 	local -a lines=("$@")
-	local width=60
+	local content_width=0
 	local title_width=0
 	title_width=$(_get_visual_width "$title")
-	if [ "$title_width" -gt "$width" ]; then
-		width=$title_width
+	if [ "$title_width" -gt "$content_width" ]; then
+		content_width=$title_width
 	fi
+	local line
 	for line in "${lines[@]}"; do
 		local current_width=0
 		current_width=$(_get_visual_width "$line")
-		if [ "$current_width" -gt "$width" ]; then
-			width=$current_width
+		if [ "$current_width" -gt "$content_width" ]; then
+			content_width=$current_width
 		fi
 	done
-	if [ "$width" -gt 76 ]; then
-		width=76
+	# 分隔线宽度随终端列数自适应（与 ui_rule 一致，clamp 40-80）；
+	# 内容比终端当前宽度还宽时以内容为准，避免分隔线短于正文
+	local width
+	width=$(ui_rule_width)
+	if [ "$content_width" -gt "$width" ]; then
+		width=$content_width
 	fi
 
 	ui_print_blank_line "$out"

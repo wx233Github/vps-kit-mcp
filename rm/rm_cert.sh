@@ -15,6 +15,23 @@ log_info() { printf '%s\n' "$*"; }
 log_warn() { printf '%s\n' "$*" >&2; }
 log_err() { printf '%s\n' "$*" >&2; }
 
+# 分隔线：─ 字符，宽度随终端列数自适应并 clamp 40-80
+log_rule_width() {
+	local cols="${COLUMNS:-0}"
+	if ! [[ "$cols" =~ ^[0-9]+$ ]] || [ "$cols" -le 0 ]; then
+		cols=$(stty size 2>/dev/null | awk '{print $2}' || true)
+	fi
+	if ! [[ "$cols" =~ ^[0-9]+$ ]] || [ "$cols" -le 0 ]; then cols=80; fi
+	[ "$cols" -lt 40 ] && cols=40
+	[ "$cols" -gt 80 ] && cols=80
+	printf '%s' "$cols"
+}
+log_rule() {
+	local line
+	printf -v line '%*s' "$(log_rule_width)" ''
+	printf '%s\n' "${line// /─}"
+}
+
 parse_dry_run_args() {
 	RUN_ARGS=()
 	local arg
@@ -128,9 +145,9 @@ self_elevate_or_die "$@"
 parse_dry_run_args "$@"
 set -- "${RUN_ARGS[@]}"
 
-log_info "=============================="
+log_rule
 log_info "⚠️  开始卸载 SSL 脚本相关内容"
-log_info "=============================="
+log_rule
 
 if ! high_risk_guard "卸载证书管理相关组件" "将删除 acme.sh、cert 模块文件、可选删除域名证书目录并清理续期任务。"; then
 	log_info "已取消执行。"
@@ -249,7 +266,7 @@ else
 	log_info "ℹ️ socat 未安装，跳过"
 fi
 
-log_info "=============================="
+log_rule
 log_info "✅ 卸载完成！"
 log_info "📂 备份目录（如有备份）：$BACKUP_ROOT"
-log_info "=============================="
+log_rule

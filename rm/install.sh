@@ -14,6 +14,23 @@ log_info() { printf '%s\n' "$*"; }
 log_warn() { printf '%s\n' "$*" >&2; }
 log_err() { printf '%s\n' "$*" >&2; }
 
+# 分隔线：─ 字符，宽度随终端列数自适应并 clamp 40-80
+log_rule_width() {
+	local cols="${COLUMNS:-0}"
+	if ! [[ "$cols" =~ ^[0-9]+$ ]] || [ "$cols" -le 0 ]; then
+		cols=$(stty size 2>/dev/null | awk '{print $2}' || true)
+	fi
+	if ! [[ "$cols" =~ ^[0-9]+$ ]] || [ "$cols" -le 0 ]; then cols=80; fi
+	[ "$cols" -lt 40 ] && cols=40
+	[ "$cols" -gt 80 ] && cols=80
+	printf '%s' "$cols"
+}
+log_rule() {
+	local line
+	printf -v line '%*s' "$(log_rule_width)" ''
+	printf '%s\n' "${line// /─}"
+}
+
 self_elevate_or_die() {
 	if [ "$(id -u)" -eq 0 ]; then
 		return 0
@@ -109,9 +126,9 @@ download() {
 # 主菜单
 main_menu() {
 	while true; do
-		log_info "================================"
+		log_rule
 		log_info "  🚀 VPS GitHub 一键脚本入口"
-		log_info "================================"
+		log_rule
 		if [ "$DOWNLOAD_ONLY" = "true" ]; then
 			log_info "  模式: 仅下载，不执行"
 		fi

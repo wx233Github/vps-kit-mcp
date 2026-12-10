@@ -10,8 +10,11 @@
 - 不 `source utils.sh` 的脚本：
   - `install.sh` 内联 `_sep_cols`，用 `printf -v _sep_line '%*s'` 再 `${_sep_line// /─}`。该段在顶层作用域，不能声明 `local`，靠块内各分支 `exec` 收尾避免变量泄漏。
   - `nginx.sh` 用 `_nginx_rule_width()` + `generate_line`。
-  - `docker.sh`、`cert.sh` 的 fallback 块各自带一份简化 `ui_rule` / `ui_rule_titled`，供 utils.sh 不可用时兜底。
+  - `tools/Watchtower.sh` 用 `_watchtower_rule_width()`（CLAMP 40–80）；utils.sh 可用时 `_render_menu` 走 utils，否则用该宽度画 `─`。
+  - `rm/install.sh`、`rm/rm_cert.sh` 各自带 `log_rule_width()` / `log_rule()` 画输出用的分隔线。
+  - `docker.sh`、`cert.sh` 的 fallback 块各自带一份简化 `ui_rule` / `ui_rule_titled`，供 utils.sh 不可用时兜底（固定 40 列，是规范下限）。
 - 禁止硬编码重复次数（`printf '─%.0s' {1..60}` 之类），长度由终端决定。
+- 禁止写死字面量分隔线（`log_info "========="` 之类）；配置文件里的 `# ====` 注释分隔不属于界面输出。
 - heredoc 里的静态分隔线无法自适应，固定 40 列（见 `MCP/pty/mcp_pty.sh`）。
 
 两个边界：
