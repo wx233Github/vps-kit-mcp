@@ -131,28 +131,35 @@ if [ -z "$GREEN" ] && [ -t 1 ] && command -v tput &>/dev/null; then
 	NC=$(tput sgr0)
 fi
 
+# utils.sh 缺失时的兜底：分隔线宽度仍按终端列数自适应，clamp 40-80
+if ! declare -f _watchtower_rule_width &>/dev/null; then
+	_watchtower_rule_width() {
+		local cols="${COLUMNS:-0}"
+		if ! [[ "$cols" =~ ^[0-9]+$ ]] || [ "$cols" -le 0 ]; then
+			cols=$(stty size 2>/dev/null | awk '{print $2}' || true)
+		fi
+		if ! [[ "$cols" =~ ^[0-9]+$ ]] || [ "$cols" -le 0 ]; then cols=80; fi
+		[ "$cols" -lt 40 ] && cols=40
+		[ "$cols" -gt 80 ] && cols=80
+		printf '%s' "$cols"
+	}
+fi
+
 if ! declare -f _render_menu &>/dev/null; then
 	_render_menu() {
 		local title="$1"
 		shift
-		if declare -f get_ui_theme >/dev/null 2>&1 && [ "$(get_ui_theme)" != "classic" ]; then
-			printf '%b\n' "\n${BOLD}${title}${NC}"
-			local width=60
-			local plain_title="${title}"
-			if declare -f _get_visual_width >/dev/null 2>&1; then
-				width=$(_get_visual_width "$plain_title")
-				[ "$width" -lt 60 ] && width=60
-				[ "$width" -gt 76 ] && width=76
-			fi
-			if declare -f ui_render_divider >/dev/null 2>&1; then
-				ui_render_divider "$(ui_output_target)" "$width"
-			else
-				printf '%b\n' "${CYAN}$(printf '%*s' "$width" '' | tr ' ' '-')${NC}"
-			fi
+		# classic 的小节标题线是规范例外，保持原样
+		if declare -f get_ui_theme >/dev/null 2>&1 && [ "$(get_ui_theme)" = "classic" ]; then
+			printf '%b\n' "\n${BLUE}─── $title ───${NC}"
 			printf " %s\n" "$@"
 			return 0
 		fi
-		printf '%b\n' "\n${BLUE}─── $title ───${NC}"
+		local width line
+		width=$(_watchtower_rule_width)
+		printf '%b\n' "\n${BOLD}${title}${NC}"
+		printf -v line '%*s' "$width" ''
+		printf '%b\n' "${CYAN}${line// /─}${NC}"
 		printf " %s\n" "$@"
 	}
 fi
@@ -411,6 +418,7 @@ ENCRYPTED_TG_BOT_TOKEN=""
 CONFIG_ENCRYPTED="false"
 TG_CHAT_ID=""
 WATCHTOWER_EXCLUDE_LIST=""
+WATCHTOWER_INCLUDE_LIST=""
 WATCHTOWER_EXTRA_ARGS=""
 WATCHTOWER_DEBUG_ENABLED=""
 WATCHTOWER_CONFIG_INTERVAL=""
@@ -699,6 +707,7 @@ _load_watchtower_module_defaults() {
 	fi
 
 	WATCHTOWER_EXCLUDE_LIST="${WATCHTOWER_CONF_EXCLUDE_CONTAINERS:-}"
+	WATCHTOWER_INCLUDE_LIST="${WATCHTOWER_CONF_INCLUDE_CONTAINERS:-}"
 	WATCHTOWER_CONFIG_INTERVAL="$default_interval"
 	WATCHTOWER_NOTIFY_ON_NO_UPDATES="$(_normalize_bool_value "${WATCHTOWER_CONF_NOTIFY_ON_NO_UPDATES:-}" "${WATCHTOWER_DEFAULT_NOTIFY_ON_NO_UPDATES}")"
 }
@@ -706,6 +715,7 @@ _load_watchtower_module_defaults() {
 load_config() {
 	if [ ! -f "$CONFIG_FILE" ]; then
 		_load_watchtower_module_defaults
+		WATCHTOWER_INCLUDE_LIST=""
 		WATCHTOWER_EXTRA_ARGS=""
 		WATCHTOWER_ENABLED="false"
 		WATCHTOWER_HOST_ALIAS=$(hostname | cut -d'.' -f1 | tr -d '\n')
@@ -753,6 +763,7 @@ load_config() {
 	fi
 
 	WATCHTOWER_EXCLUDE_LIST="${WATCHTOWER_EXCLUDE_LIST:-}"
+	WATCHTOWER_INCLUDE_LIST="${WATCHTOWER_INCLUDE_LIST:-}"
 	WATCHTOWER_EXTRA_ARGS="${WATCHTOWER_EXTRA_ARGS:-}"
 	WATCHTOWER_DEBUG_ENABLED="${WATCHTOWER_DEBUG_ENABLED:-false}"
 	WATCHTOWER_CONFIG_INTERVAL="${WATCHTOWER_CONFIG_INTERVAL:-${WATCHTOWER_CONF_DEFAULT_INTERVAL:-${WATCHTOWER_DEFAULT_INTERVAL_SECONDS}}}"
@@ -797,6 +808,29 @@ load_config() {
 		done
 		WATCHTOWER_EXCLUDE_LIST="${migrated_list// /}"
 	fi
+
+	# 更新名单（白名单）：去掉空白与自身容器，空值表示监控全部容器
+	if [ -n "${WATCHTOWER_INCLUDE_LIST:-}" ]; then
+		local old_ifs_inc="${IFS:-}" inc_item inc_list=""
+		local -a _include_items=()
+		IFS=',' read -r -a _include_items <<<"${WATCHTOWER_INCLUDE_LIST}"
+		IFS="${old_ifs_inc}"
+		for inc_item in "${_include_items[@]}"; do
+			inc_item="$(printf '%s' "$inc_item" | tr -d '[:space:]')"
+			[ -z "$inc_item" ] && continue
+			case "$inc_item" in
+			watchtower | watchtower-once) ;;
+			*)
+				if [ -z "$inc_list" ]; then
+					inc_list="$inc_item"
+				else
+					inc_list+=",$inc_item"
+				fi
+				;;
+			esac
+		done
+		WATCHTOWER_INCLUDE_LIST="$inc_list"
+	fi
 }
 
 save_config() {
@@ -828,6 +862,7 @@ ENCRYPTED_TG_BOT_TOKEN="${final_encrypted_token}"
 TG_BOT_TOKEN="${plain_token_to_write}"
 TG_CHAT_ID="${TG_CHAT_ID}"
 WATCHTOWER_EXCLUDE_LIST="${WATCHTOWER_EXCLUDE_LIST}"
+WATCHTOWER_INCLUDE_LIST="${WATCHTOWER_INCLUDE_LIST}"
 WATCHTOWER_EXTRA_ARGS="${WATCHTOWER_EXTRA_ARGS}"
 WATCHTOWER_DEBUG_ENABLED="${WATCHTOWER_DEBUG_ENABLED}"
 WATCHTOWER_CONFIG_INTERVAL="${WATCHTOWER_CONFIG_INTERVAL}"
@@ -1682,32 +1717,48 @@ _start_watchtower_container_logic() {
 		wt_args+=("${parsed_extra_tokens[@]}")
 	fi
 	local final_exclude_list="${WATCHTOWER_EXCLUDE_LIST}"
-	if [ -n "$final_exclude_list" ]; then
+	local final_include_list="${WATCHTOWER_INCLUDE_LIST:-}"
+	if [ -n "$final_exclude_list" ] || [ -n "$final_include_list" ]; then
 		local -A excluded_map=()
+		local -A include_map=()
 		local old_ifs="${IFS:-}"
-		local excluded_item=""
+		local list_item=""
 		excluded_map["watchtower"]=1
 		excluded_map["watchtower-once"]=1
 		IFS=','
 		read -r -a _excluded_items <<<"$final_exclude_list"
 		IFS="$old_ifs"
-		while IFS= read -r excluded_item; do
-			excluded_item=$(printf '%s' "$excluded_item" | xargs)
-			[ -n "$excluded_item" ] && excluded_map["$excluded_item"]=1
+		while IFS= read -r list_item; do
+			list_item=$(printf '%s' "$list_item" | xargs)
+			[ -n "$list_item" ] && excluded_map["$list_item"]=1
 		done < <(printf '%s\n' "${_excluded_items[@]}")
+		if [ -n "$final_include_list" ]; then
+			IFS=','
+			read -r -a _include_scope_items <<<"$final_include_list"
+			IFS="$old_ifs"
+			while IFS= read -r list_item; do
+				list_item=$(printf '%s' "$list_item" | xargs)
+				[ -n "$list_item" ] && include_map["$list_item"]=1
+			done < <(printf '%s\n' "${_include_scope_items[@]}")
+		fi
 		while IFS= read -r container_name; do
 			[ -z "$container_name" ] && continue
 			if [ -n "${excluded_map[$container_name]+_}" ]; then
 				continue
 			fi
+			# 配置了更新名单时，只监控名单内的容器（白名单语义）
+			if [ ${#include_map[@]} -gt 0 ] && [ -z "${include_map[$container_name]+_}" ]; then
+				continue
+			fi
 			container_names+=("$container_name")
 		done < <(JB_SUDO_LOG_QUIET="true" run_with_sudo docker ps --format '{{.Names}}' 2>/dev/null || true)
-		if [ ${#container_names[@]} -eq 0 ] && [ "$interactive_mode" = "false" ]; then
-			log_error "忽略名单导致监控范围为空，服务无法启动。"
+		# 白名单非空却无匹配容器时必须报错，不能退回"监控全部"误更新
+		if [ ${#container_names[@]} -eq 0 ] && { [ "$interactive_mode" = "false" ] || [ ${#include_map[@]} -gt 0 ]; }; then
+			log_error "更新名单/忽略名单导致监控范围为空，服务无法启动。"
 			return "${ERR_CONFIG}"
 		fi
 		[ "$interactive_mode" = "false" ] && log_info "计算后的监控范围: ${container_names[*]}"
-	else [ "$interactive_mode" = "false" ] && log_info "未发现忽略名单，将监控所有容器。"; fi
+	else [ "$interactive_mode" = "false" ] && log_info "未配置更新/忽略名单，将监控所有容器。"; fi
 	if [ "$interactive_mode" = "false" ]; then echo "⬇️ 正在拉取 Watchtower 镜像..."; fi
 	wt_image=$(_resolve_watchtower_image || true)
 	if [ -z "$wt_image" ]; then
@@ -2258,6 +2309,130 @@ configure_exclusion_list() {
 	WATCHTOWER_EXCLUDE_LIST="$final_excluded_list"
 }
 
+configure_include_list() {
+	local -A included_map=()
+	local initial_include_list="${WATCHTOWER_INCLUDE_LIST:-}"
+
+	if [ -n "$initial_include_list" ]; then
+		local old_ifs="${IFS:-}"
+		IFS=','
+		for container_name in $initial_include_list; do
+			container_name=$(echo "$container_name" | xargs)
+			if [ -n "$container_name" ]; then
+				included_map["$container_name"]=1
+			fi
+		done
+		IFS="${old_ifs}"
+	fi
+
+	while true; do
+		if should_clear_screen "watchtower:configure_include_list"; then clear; fi
+
+		local -a all_containers_array=()
+		while IFS= read -r line; do
+			all_containers_array+=("$line")
+		done < <(JB_SUDO_LOG_QUIET="true" run_with_sudo docker ps --format '{{.Names}}' 2>/dev/null || echo "")
+
+		local -a items_array=()
+		local i=0
+		while [ $i -lt ${#all_containers_array[@]} ]; do
+			local container="${all_containers_array[$i]}"
+			local is_included=" "
+			if [ -n "${included_map[$container]+_}" ]; then is_included="✔"; fi
+			items_array+=("$((i + 1)). [${GREEN}${is_included}${NC}] $container")
+			i=$((i + 1))
+		done
+
+		items_array+=("")
+
+		local current_included_display="全部（未限制）"
+		if [ ${#included_map[@]} -gt 0 ]; then
+			local keys=()
+			for key in "${!included_map[@]}"; do
+				keys+=("$key")
+			done
+			if [ ${#keys[@]} -gt 0 ]; then
+				local old_ifs="${IFS:-}"
+				IFS=','
+				current_included_display="${keys[*]}"
+				IFS="${old_ifs}"
+			fi
+		fi
+
+		items_array+=("${CYAN}当前更新名单: ${current_included_display}${NC}")
+		items_array+=("${GRAY}空白名单表示更新全部容器；被忽略名单排除的仍不会更新${NC}")
+		_render_menu "增减要更新的程序" "${items_array[@]}"
+
+		local choice
+		read -r -p "请选择 (数字切换, c 结束, 回车清空=更新全部): " choice
+
+		case "$choice" in
+		c | C) break ;;
+		"")
+			if [ ${#included_map[@]} -eq 0 ]; then
+				log_info "当前名单已为空，将更新全部容器。"
+				sleep 1
+				continue
+			fi
+			if confirm_action "确定要清空更新名单（改为更新全部容器）吗？"; then
+				included_map=()
+				log_info "已清空。"
+			else
+				log_info "取消。"
+			fi
+			sleep 1
+			continue
+			;;
+		*)
+			local clean_choice
+			clean_choice=$(echo "$choice" | tr -d ' ')
+			if [ -z "$clean_choice" ]; then
+				log_warn "输入无效。"
+				sleep 1
+				continue
+			fi
+
+			local -a selected_indices=()
+			IFS=',' read -r -a selected_indices <<<"$clean_choice"
+			local has_invalid_input=false
+
+			for index in "${selected_indices[@]}"; do
+				if [[ "$index" =~ ^[0-9]+$ ]] && [ "$index" -ge 1 ] && [ "$index" -le ${#all_containers_array[@]} ]; then
+					local target_container="${all_containers_array[$((index - 1))]}"
+					if [ -n "${included_map[$target_container]+_}" ]; then
+						unset "included_map[$target_container]"
+					else
+						included_map["$target_container"]=1
+					fi
+				elif [ -n "$index" ]; then
+					has_invalid_input=true
+				fi
+			done
+
+			if [ "$has_invalid_input" = "true" ]; then
+				log_warn "输入无效。"
+				sleep 1.5
+			fi
+			;;
+		esac
+	done
+
+	local final_included_list=""
+	if [ ${#included_map[@]} -gt 0 ]; then
+		local keys=()
+		for key in "${!included_map[@]}"; do
+			keys+=("$key")
+		done
+		if [ ${#keys[@]} -gt 0 ]; then
+			local old_ifs="${IFS:-}"
+			IFS=','
+			final_included_list="${keys[*]}"
+			IFS="${old_ifs}"
+		fi
+	fi
+	WATCHTOWER_INCLUDE_LIST="$final_included_list"
+}
+
 configure_watchtower() {
 	if _watchtower_is_running; then
 		if ! confirm_action "Watchtower 正在运行。进入配置可能会覆盖当前设置，是否继续?"; then return "${ERR_OK}"; fi
@@ -2294,6 +2469,7 @@ configure_watchtower() {
 	local -a confirm_array=(
 		"运行模式: $mode_display"
 		"忽略名单: ${final_exclude_list_display//,/, }"
+		"更新名单: ${WATCHTOWER_INCLUDE_LIST:-全部（未限制）}"
 		"额外参数: ${temp_extra_args:-无}"
 		"调试模式: $temp_debug_enabled"
 	)
@@ -2649,6 +2825,7 @@ show_watchtower_details() {
 view_and_edit_config() {
 	local -a config_items=(
 		"忽略名单|WATCHTOWER_EXCLUDE_LIST|string_list"
+		"更新名单|WATCHTOWER_INCLUDE_LIST|string_list"
 		"额外参数|WATCHTOWER_EXTRA_ARGS|string"
 		"调试模式|WATCHTOWER_DEBUG_ENABLED|bool"
 		"主镜像仓库|WATCHTOWER_IMAGE_PRIMARY_REPO|string"
@@ -2764,6 +2941,8 @@ view_and_edit_config() {
 		string | string_list)
 			if [ "$var_name" = "WATCHTOWER_EXCLUDE_LIST" ]; then
 				configure_exclusion_list
+			elif [ "$var_name" = "WATCHTOWER_INCLUDE_LIST" ]; then
+				configure_include_list
 			else
 				local masked_value="[未设置]"
 				if [ -n "$current_value" ]; then
@@ -2823,13 +3002,15 @@ config_center_menu() {
 		local -a items=(
 			"1. 通知与安全设置 (Telegram/别名/加密)"
 			"2. 高级参数编辑器"
+			"3. 增减要更新的程序 (按容器白名单)"
 		)
 		_render_menu "⚙️ 配置中心 ⚙️" "统一管理通知、安全与高级参数" "" "${items[@]}"
 		local c
-		c=$(_prompt_for_menu_choice "1-2")
+		c=$(_prompt_for_menu_choice "1-3")
 		case "$c" in
 		1) notification_menu ;;
 		2) view_and_edit_config ;;
+		3) configure_include_list && save_config && _prompt_rebuild_if_needed ;;
 		"") return 0 ;;
 		*)
 			log_warn "无效选项。"
