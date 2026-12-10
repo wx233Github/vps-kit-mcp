@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # Coverage Matrix
-# - _start_watchtower_container_logic: 配置更新名单时只把名单内容器交给 docker run
+# - _start_watchtower_container_logic: 配置更新范围时只把范围内的容器交给 docker run
 # - _start_watchtower_container_logic: 忽略名单优先，命中后范围为空则拒绝启动
 # - _start_watchtower_container_logic: 名单为空时维持监控全部容器
 # - _watchtower_rule_width / log_rule: 分隔线宽度随终端列数 clamp 40-80
@@ -51,7 +51,7 @@ _run_scope() {
   ' _ "$1" "$2"
 }
 
-@test "更新名单非空时只更新名单内容器" {
+@test "更新范围非空时只更新范围内的容器" {
 	_run_scope "app-a,plain" ""
 	[ "$status" -eq 0 ]
 	[[ "$output" == *"rc=0"* ]]

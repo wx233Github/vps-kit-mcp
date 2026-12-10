@@ -809,7 +809,7 @@ load_config() {
 		WATCHTOWER_EXCLUDE_LIST="${migrated_list// /}"
 	fi
 
-	# 更新名单（白名单）：去掉空白与自身容器，空值表示监控全部容器
+	# 更新范围（白名单）：去掉空白与自身容器，空值表示监控全部容器
 	if [ -n "${WATCHTOWER_INCLUDE_LIST:-}" ]; then
 		local old_ifs_inc="${IFS:-}" inc_item inc_list=""
 		local -a _include_items=()
@@ -1746,7 +1746,7 @@ _start_watchtower_container_logic() {
 			if [ -n "${excluded_map[$container_name]+_}" ]; then
 				continue
 			fi
-			# 配置了更新名单时，只监控名单内的容器（白名单语义）
+			# 配置了更新范围时，只监控范围内的容器（白名单语义）
 			if [ ${#include_map[@]} -gt 0 ] && [ -z "${include_map[$container_name]+_}" ]; then
 				continue
 			fi
@@ -1754,7 +1754,7 @@ _start_watchtower_container_logic() {
 		done < <(JB_SUDO_LOG_QUIET="true" run_with_sudo docker ps --format '{{.Names}}' 2>/dev/null || true)
 		# 白名单非空却无匹配容器时必须报错，不能退回"监控全部"误更新
 		if [ ${#container_names[@]} -eq 0 ] && { [ "$interactive_mode" = "false" ] || [ ${#include_map[@]} -gt 0 ]; }; then
-			log_error "更新名单/忽略名单导致监控范围为空，服务无法启动。"
+			log_error "更新范围/忽略名单导致监控范围为空，服务无法启动。"
 			return "${ERR_CONFIG}"
 		fi
 		[ "$interactive_mode" = "false" ] && log_info "计算后的监控范围: ${container_names[*]}"
@@ -2359,9 +2359,9 @@ configure_include_list() {
 			fi
 		fi
 
-		items_array+=("${CYAN}当前更新名单: ${current_included_display}${NC}")
-		items_array+=("${GRAY}空白名单表示更新全部容器；被忽略名单排除的仍不会更新${NC}")
-		_render_menu "增减要更新的程序" "${items_array[@]}"
+		items_array+=("${CYAN}当前更新范围: ${current_included_display}${NC}")
+		items_array+=("${GRAY}未指定范围表示更新全部容器；被忽略名单排除的仍不会更新${NC}")
+		_render_menu "指定更新范围" "${items_array[@]}"
 
 		local choice
 		read -r -p "请选择 (数字切换, c 结束, 回车清空=更新全部): " choice
@@ -2374,7 +2374,7 @@ configure_include_list() {
 				sleep 1
 				continue
 			fi
-			if confirm_action "确定要清空更新名单（改为更新全部容器）吗？"; then
+			if confirm_action "确定要清空范围限制（改为更新全部容器）吗？"; then
 				included_map=()
 				log_info "已清空。"
 			else
@@ -2469,7 +2469,7 @@ configure_watchtower() {
 	local -a confirm_array=(
 		"运行模式: $mode_display"
 		"忽略名单: ${final_exclude_list_display//,/, }"
-		"更新名单: ${WATCHTOWER_INCLUDE_LIST:-全部（未限制）}"
+		"更新范围: ${WATCHTOWER_INCLUDE_LIST:-全部（未限制）}"
 		"额外参数: ${temp_extra_args:-无}"
 		"调试模式: $temp_debug_enabled"
 	)
@@ -2825,7 +2825,7 @@ show_watchtower_details() {
 view_and_edit_config() {
 	local -a config_items=(
 		"忽略名单|WATCHTOWER_EXCLUDE_LIST|string_list"
-		"更新名单|WATCHTOWER_INCLUDE_LIST|string_list"
+		"指定更新范围|WATCHTOWER_INCLUDE_LIST|string_list"
 		"额外参数|WATCHTOWER_EXTRA_ARGS|string"
 		"调试模式|WATCHTOWER_DEBUG_ENABLED|bool"
 		"主镜像仓库|WATCHTOWER_IMAGE_PRIMARY_REPO|string"
@@ -3002,7 +3002,7 @@ config_center_menu() {
 		local -a items=(
 			"1. 通知与安全设置 (Telegram/别名/加密)"
 			"2. 高级参数编辑器"
-			"3. 增减要更新的程序 (按容器白名单)"
+			"3. 指定更新范围 (按容器白名单)"
 		)
 		_render_menu "⚙️ 配置中心 ⚙️" "统一管理通知、安全与高级参数" "" "${items[@]}"
 		local c
