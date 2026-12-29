@@ -898,6 +898,11 @@ WATCHTOWER_NOTIFY_ON_NO_UPDATES="${WATCHTOWER_NOTIFY_ON_NO_UPDATES}"
 EOF
 
 	chmod 600 "$temp_config"
+	# 内容未变化时不重写配置文件，避免 mtime 变动误触发「配置未生效 (需重建)」
+	if [ -f "$CONFIG_FILE" ] && cmp -s "$temp_config" "$CONFIG_FILE"; then
+		rm -f "$temp_config"
+		return 0
+	fi
 	mv "$temp_config" "$CONFIG_FILE" || log_warn "移动配置文件失败"
 }
 
@@ -1761,7 +1766,13 @@ _start_watchtower_container_logic() {
 			log_error "更新范围(${scope_mode}) 内没有可监控的运行中容器，服务无法启动；请调整范围后重建。"
 			return "${ERR_CONFIG}"
 		fi
-		[ "$interactive_mode" = "false" ] && log_info "计算后的监控范围(${scope_mode}): ${container_names[*]:-全部}"
+		if [ "$interactive_mode" = "false" ]; then
+			log_info "计算后的监控范围(${scope_mode}):"
+			local scope_container
+			for scope_container in "${container_names[@]}"; do
+				log_info "  - ${scope_container}"
+			done
+		fi
 	else
 		[ "$interactive_mode" = "false" ] && log_info "更新范围为全部，将监控所有容器。"
 	fi
@@ -2386,7 +2397,7 @@ manage_tasks() {
 	while true; do
 		if should_clear_screen "watchtower:manage_tasks"; then clear; fi
 		local -a items_array=(
-			"$(printf '  %b 1. 停止并移除服务    删除容器并清除配置%b' "${RED}" "${NC}")"
+			"$(printf '  %b1. 停止并移除服务    删除容器并清除配置%b' "${RED}" "${NC}")"
 			"  2. 重建服务         应用新配置并重新启动 Watchtower"
 		)
 		_render_menu "⚙️ 服务运维 ⚙️" "${items_array[@]}"

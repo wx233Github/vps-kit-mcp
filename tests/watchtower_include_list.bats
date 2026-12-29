@@ -17,8 +17,10 @@ _run_scope() {
     set -euo pipefail
     source "$REPO_ROOT/tools/Watchtower.sh"
     trace=$(mktemp)
+    : >"$ENV_FILE"
     load_config() { :; }
     _generate_env_file() { :; }
+    _generate_env_file "$ENV_FILE" || : >"$ENV_FILE"
     _resolve_watchtower_image() { printf "%s\n" "img:latest"; }
     _wait_for_container_healthy() { return 0; }
     prune_dangling_images() { :; }
@@ -220,6 +222,75 @@ EOF
     printf "%s\n" "$out" | grep "─" | awk "{print length(\$0)}"
   '
 	[ "$output" = "40" ]
+}
+
+@test "管理菜单两项左对齐" {
+	run env REPO_ROOT="$REPO_ROOT" bash -c '
+    set -euo pipefail
+    source "$REPO_ROOT/tools/Watchtower.sh"
+    should_clear_screen() { return 1; }
+    _prompt_for_menu_choice() { printf ""; }
+    manage_tasks
+  '
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"  1. 停止并移除服务"* ]]
+	[[ "$output" == *"  2. 重建服务"* ]]
+}
+
+@test "计算后的监控范围逐项换行输出" {
+	run env REPO_ROOT="$REPO_ROOT" bash -c '
+    set -euo pipefail
+    source "$REPO_ROOT/tools/Watchtower.sh"
+    trace=$(mktemp)
+    load_config() { :; }
+    _generate_env_file() { :; }
+    _resolve_watchtower_image() { printf "%s\n" "img:latest"; }
+    _wait_for_container_healthy() { return 0; }
+    prune_dangling_images() { :; }
+    result_success() { :; }
+    log_info() { printf "%s\n" "$*" >>"$trace"; }
+    run_with_sudo() {
+      if [ "$1" = docker ] && [ "$2" = ps ] && [ "$3" = --format ]; then
+        printf "%s\n" app-a app-b plain watchtower
+        return 0
+      fi
+      if [ "$1" = docker ] && [ "$2" = run ]; then return 0; fi
+      return 1
+    }
+    WATCHTOWER_SCOPE_MODE="exclude"
+    WATCHTOWER_SCOPE_CONTAINERS="app-a"
+    WATCHTOWER_RUN_MODE="interval"
+    WATCHTOWER_CONFIG_INTERVAL="300"
+    WATCHTOWER_DEBUG_ENABLED="false"
+    WATCHTOWER_EXTRA_ARGS=""
+    WATCHTOWER_HOST_ALIAS="node"
+    _start_watchtower_container_logic "300" "test" false
+    cat "$trace"
+    rm -f "$trace"
+  '
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"计算后的监控范围(exclude):"* ]]
+	[[ "$output" == *"  - app-b"* ]]
+	[[ "$output" == *"  - plain"* ]]
+}
+
+@test "save_config 内容未变化时不更新 mtime" {
+	run env REPO_ROOT="$REPO_ROOT" bash -c '
+    set -euo pipefail
+    tmp_home=$(mktemp -d)
+    HOME="$tmp_home"
+    source "$REPO_ROOT/tools/Watchtower.sh"
+    load_config
+    save_config
+    before=$(stat -c %Y.%y "$CONFIG_FILE")
+    sleep 1
+    save_config
+    after=$(stat -c %Y.%y "$CONFIG_FILE")
+    [ "$before" = "$after" ] && printf "unchanged\n" || printf "changed\n"
+    rm -rf "$tmp_home"
+  '
+	[ "$status" -eq 0 ]
+	[ "$output" = "unchanged" ]
 }
 
 @test "分隔线宽度随终端列数 clamp 40-80" {
