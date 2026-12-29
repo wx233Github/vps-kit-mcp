@@ -220,6 +220,7 @@ LOCK_FILE_WAL="/var/lock/nginx_ssl_manager_wal.lock"
 LAST_CERT_ELAPSED=""
 LAST_CERT_CERT=""
 LAST_CERT_KEY=""
+_DNS_PRECHECK_CACHE=""
 INTERRUPT_RESUME_SERVICE=""
 LOCK_OWNER_PID_PROJECT=""
 
@@ -1341,6 +1342,11 @@ get_vps_ip() {
 
 _check_dns_resolution() {
 	local domain="${1:-}"
+	# 同一操作内同一域名只预检一次：配置流程里「填完域名」与「申请证书前」各调一次
+	if [ -n "${OP_ID:-}" ] && [ "${_DNS_PRECHECK_CACHE:-}" = "${OP_ID}:${domain}" ]; then
+		return 0
+	fi
+	_DNS_PRECHECK_CACHE="${OP_ID:-}:${domain}"
 	log_message INFO "正在预检域名解析: $domain ..."
 	get_vps_ip
 	local resolved_ips=""

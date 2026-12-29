@@ -59,3 +59,41 @@ EOF
   [[ "$output" =~ 本机\ IP ]]
   [[ "$output" =~ 解析\ IP ]]
 }
+
+@test "dns precheck only runs once per domain within one operation" {
+  tmp_script=$(mktemp /tmp/nginx.dns.precheck.once.XXXXXX.sh)
+  cat >"$tmp_script" <<"EOF"
+set -euo pipefail
+export PATH="/usr/local/bin:/usr/bin:/bin"
+
+SCRIPT_PATH="$REPO_ROOT/nginx.sh"
+LIB_PATH=$(mktemp /tmp/nginx.dns.precheck.once.lib.XXXXXX.sh)
+sed '$d' "$SCRIPT_PATH" >"$LIB_PATH"
+
+realpath() { printf '%s\n' "$REPO_ROOT/nginx.sh"; }
+
+source "$LIB_PATH"
+
+log_message() { printf '%s\n' "$2"; }
+get_vps_ip() { VPS_IP="1.2.3.4"; }
+dig() { printf '%s\n' "1.2.3.4"; return 0; }
+_prompt_update_cf_ips_if_missing() { return 1; }
+
+tmpd=$(mktemp -d)
+OP_ID="op-1"
+_check_dns_resolution "example.com" >"$tmpd/1"
+_check_dns_resolution "example.com" >"$tmpd/2"
+OP_ID="op-2"
+_check_dns_resolution "example.com" >"$tmpd/3"
+printf 'first=%s\n' "$(grep -c '正在预检域名解析' "$tmpd/1" || true)"
+printf 'second=%s\n' "$(grep -c '正在预检域名解析' "$tmpd/2" || true)"
+printf 'third=%s\n' "$(grep -c '正在预检域名解析' "$tmpd/3" || true)"
+rm -rf "$tmpd"
+EOF
+  run /bin/bash "$tmp_script"
+  rm -f "$tmp_script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"first=1"* ]]
+  [[ "$output" == *"second=0"* ]]
+  [[ "$output" == *"third=1"* ]]
+}
