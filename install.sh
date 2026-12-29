@@ -328,6 +328,25 @@ echo_error() {
 	exit 1
 }
 
+# 首次安装步骤行： [n/总数] 名称 · 结果
+_boot_step_index=0
+_boot_step_total=0
+boot_step() {
+	_boot_step_index=$((_boot_step_index + 1))
+	printf ' %b[%s/%s]%b %s · %s\n' "$CYAN" "$_boot_step_index" "$_boot_step_total" "$NC" "$1" "$2" >&2
+}
+boot_rule() {
+	local cols="${COLUMNS:-0}"
+	case "$cols" in '' | *[!0-9]*) cols=0 ;; esac
+	if [ "$cols" -le 0 ] && [ -t 2 ]; then cols=$(tput cols 2>/dev/null || printf '0'); fi
+	case "$cols" in '' | *[!0-9]*) cols=0 ;; esac
+	if [ "$cols" -lt 40 ]; then cols=40; fi
+	if [ "$cols" -gt 80 ]; then cols=80; fi
+	local line
+	printf -v line '%*s' "$cols" ''
+	printf '%b\n' "${CYAN}${line// /─}${NC}" >&2
+}
+
 starter_ensure_safe_path() {
 	local target="$1"
 	if [ -z "${target:-}" ] || [ "$target" = "/" ]; then
@@ -484,19 +503,33 @@ if [ "$REAL_SCRIPT_PATH" != "$FINAL_SCRIPT_PATH" ]; then
 
 	preflight_check
 
+	# 首次安装统一的步骤编号：依赖 1 步、核心文件 3 步、快捷指令 1 步
+	_boot_step_total=0
+	if ! command -v curl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then _boot_step_total=$((_boot_step_total + 1)); fi
+	if [ ! -f "$FINAL_SCRIPT_PATH" ] || [ ! -f "$CONFIG_PATH" ] || [ ! -f "$UTILS_PATH" ] || [ "${FORCE_REFRESH:-false}" = "true" ]; then _boot_step_total=$((_boot_step_total + 4)); fi
+	if [ "$_boot_step_total" -gt 0 ]; then
+		printf '\n%s\n' "VPS-Kit 首次安装" >&2
+		boot_rule
+	fi
+
 	if ! command -v curl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
 		if [ "${JB_NONINTERACTIVE}" = "true" ]; then
 			echo_error "非交互模式下禁止自动安装依赖"
 		fi
-		echo_info "检测到核心依赖缺失，正在尝试自动安装..."
+		_boot_dep_log=$(mktemp "/tmp/jb_dep_XXXXXX.log" 2>/dev/null || true)
 		if command -v apt-get >/dev/null 2>&1; then
-			starter_sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq >&2 || true
-			starter_sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y curl jq >&2 || true
+			starter_sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq >"${_boot_dep_log:-/dev/null}" 2>&1 || true
+			starter_sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y curl jq >>"${_boot_dep_log:-/dev/null}" 2>&1 || true
 		elif command -v yum >/dev/null 2>&1; then
-			starter_sudo yum install -y curl jq >&2 || true
+			starter_sudo yum install -y curl jq >>"${_boot_dep_log:-/dev/null}" 2>&1 || true
 		fi
-		check_dependencies curl jq
-		echo_success "核心依赖验证通过。"
+		if command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+			[ -n "$_boot_dep_log" ] && rm -f "$_boot_dep_log" 2>/dev/null || true
+			boot_step "核心依赖" "curl jq 已就绪"
+		else
+			[ -n "$_boot_dep_log" ] && tail -n 20 "$_boot_dep_log" >&2
+			check_dependencies curl jq
+		fi
 	fi
 
 	if [ ! -f "$FINAL_SCRIPT_PATH" ] || [ ! -f "$CONFIG_PATH" ] || [ ! -f "$UTILS_PATH" ] || [ "${FORCE_REFRESH:-false}" = "true" ]; then
@@ -507,14 +540,14 @@ if [ "$REAL_SCRIPT_PATH" != "$FINAL_SCRIPT_PATH" ]; then
 		starter_require_safe_path_or_die "$FINAL_SCRIPT_PATH" "主脚本"
 		starter_require_safe_path_or_die "$UTILS_PATH" "工具库"
 		starter_require_safe_path_or_die "$CONFIG_PATH" "配置文件"
-		echo_info "正在执行首次安装或强制刷新..."
 		starter_sudo mkdir -p "$INSTALL_DIR"
 		BASE_URL="https://raw.githubusercontent.com/wx233Github/vps-kit-mcp/main"
 
-		declare -A core_files=(["主程序"]="install.sh" ["工具库"]="utils.sh" ["配置文件"]="config.json")
-		for name in "${!core_files[@]}"; do
-			file_path="${core_files[$name]}"
-			echo_info "正在下载最新的 ${name} (${file_path})..."
+		core_names=("主程序" "工具库" "配置文件")
+		core_paths=("install.sh" "utils.sh" "config.json")
+		for i in 0 1 2; do
+			name="${core_names[$i]}"
+			file_path="${core_paths[$i]}"
 			temp_file="$(mktemp "/tmp/jb_starter_XXXXXX")" || temp_file="/tmp/$(basename "${file_path}").$$"
 			# 强化网络请求鲁棒性
 			if ! curl -fsSL --connect-timeout 10 --max-time 30 "${BASE_URL}/${file_path}?_=$(date +%s)" -o "$temp_file"; then
@@ -523,6 +556,7 @@ if [ "$REAL_SCRIPT_PATH" != "$FINAL_SCRIPT_PATH" ]; then
 			sed 's/\r$//' <"$temp_file" >"${temp_file}.unix" || true
 			starter_sudo mv "${temp_file}.unix" "${INSTALL_DIR}/${file_path}" 2>/dev/null || starter_sudo mv "$temp_file" "${INSTALL_DIR}/${file_path}"
 			rm -f "$temp_file" "${temp_file}.unix" 2>/dev/null || true
+			boot_step "$name" "$file_path"
 		done
 
 		# 根 manifest.json 供安装清单派生（见 _manifest_module_files）；下载失败只降级为内置兜底清单，不阻断安装
@@ -538,27 +572,16 @@ if [ "$REAL_SCRIPT_PATH" != "$FINAL_SCRIPT_PATH" ]; then
 		starter_require_safe_path_or_die "$FINAL_SCRIPT_PATH" "主脚本权限"
 		starter_require_safe_path_or_die "$UTILS_PATH" "工具库权限"
 		starter_sudo chmod +x "$FINAL_SCRIPT_PATH" "$UTILS_PATH" 2>/dev/null || true
-		echo_info "正在创建/更新快捷指令 'cc'..."
 		BIN_DIR="/usr/local/bin"
 		starter_require_safe_path_or_die "$BIN_DIR/cc" "快捷指令"
 		starter_sudo ln -sfn -- "$FINAL_SCRIPT_PATH" "$BIN_DIR/cc"
-		echo_success "安装/更新完成。"
+		boot_step "快捷指令" "cc"
 	fi
 
-	# 分隔线按终端列数自适应（40-80 列），与全仓库 UI 规范一致
-	# 顶层作用域无法声明 local；本块所有分支都以 exec 结束，变量不会泄漏到后续逻辑
-	_sep_cols="${COLUMNS:-0}"
-	case "$_sep_cols" in '' | *[!0-9]*) _sep_cols=0 ;; esac
-	# 分隔线输出到 stderr，因此按 stderr 是否为终端判断能否取 tput 宽度
-	if [ "$_sep_cols" -le 0 ] && [ -t 2 ]; then
-		_sep_cols=$(tput cols 2>/dev/null || printf '0')
+	boot_rule
+	if [ "$_boot_step_total" -gt 0 ]; then
+		printf ' %b✔%b 安装完成，即将进入主菜单\n' "$GREEN" "$NC" >&2
 	fi
-	case "$_sep_cols" in '' | *[!0-9]*) _sep_cols=0 ;; esac
-	if [ "$_sep_cols" -lt 40 ]; then _sep_cols=40; fi
-	if [ "$_sep_cols" -gt 80 ]; then _sep_cols=80; fi
-	_sep_line=""
-	printf -v _sep_line '%*s' "$_sep_cols" ''
-	printf '%b\n' "${CYAN}${_sep_line// /─}${NC}" >&2
 	if [ "$(id -u)" -eq 0 ]; then
 		exec bash "$FINAL_SCRIPT_PATH" "${@:-}"
 	fi
@@ -737,7 +760,7 @@ setup_logrotate() {
 			log_err "非交互模式下禁止写入 logrotate 配置"
 			return 1
 		fi
-		log_info "首次运行: 正在为脚本日志配置 Logrotate 自动轮转..."
+		log_debug "首次运行: 正在为脚本日志配置 Logrotate 自动轮转..."
 		tmp_conf=$(create_temp_file) || return 1
 		cat >"$tmp_conf" <<EOF
 ${INSTALL_DIR%/}/*.log {
@@ -752,7 +775,7 @@ ${INSTALL_DIR%/}/*.log {
 EOF
 		run_with_sudo mv -f "$tmp_conf" "$logrotate_conf"
 		run_with_sudo chmod 644 "$logrotate_conf"
-		log_success "Logrotate 日志轮转配置已生成。"
+		log_debug "Logrotate 日志轮转配置已生成。"
 	fi
 }
 
