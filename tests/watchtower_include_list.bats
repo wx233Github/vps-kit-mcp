@@ -146,7 +146,7 @@ EOF
       if [ "$1" = docker ] && [ "$2" = ps ] && [ "$3" = -a ]; then
         printf "cli-proxy-api\texited\n"
         printf "workbuddy2api\texited\n"
-        printf "magpie\tUp 2 hours\n"
+        printf "magpie\trunning\n"
         return 0
       fi
       return 1
@@ -156,9 +156,70 @@ EOF
     printf "%s\n" "c" | configure_update_scope
   '
 	[ "$status" -eq 0 ]
+	[[ "$output" == *"模式: m 全部更新 / i 仅指定 / e 排除指定"* ]]
+	# running 状态的容器不得被标成已停止
+	[[ "$output" != *"magpie [已停止]"* ]]
 	[[ "$output" == *"workbuddy2api"* ]]
 	[[ "$output" == *"已停止"* ]]
 	[[ "$output" == *"当前范围: 排除指定 · workbuddy2api"* ]]
+}
+
+@test "configure_update_scope 用字母键切换模式，数字只切换容器" {
+	run env REPO_ROOT="$REPO_ROOT" bash -c '
+    set -euo pipefail
+    source "$REPO_ROOT/tools/Watchtower.sh"
+    should_clear_screen() { return 1; }
+    confirm_action() { return 1; }
+    run_with_sudo() {
+      if [ "$1" = docker ] && [ "$2" = ps ] && [ "$3" = -a ]; then
+        printf "app-a\trunning\n"
+        printf "app-b\trunning\n"
+        printf "app-c\trunning\n"
+        return 0
+      fi
+      return 1
+    }
+    WATCHTOWER_SCOPE_MODE="all"
+    WATCHTOWER_SCOPE_CONTAINERS=""
+    printf "%s\n" "3" "i" "2" "c" | configure_update_scope
+    printf "mode=%s containers=%s\n" "$WATCHTOWER_SCOPE_MODE" "$WATCHTOWER_SCOPE_CONTAINERS"
+  '
+	[ "$status" -eq 0 ]
+	# 数字 3 勾选第 3 个容器并自动切到排除指定；i 切仅指定；2 勾选第 2 个容器
+	[[ "$output" == *"当前范围: 排除指定 · app-c"* ]]
+	[[ "$output" == *"当前范围: 仅指定 · app-c,app-b"* ]]
+}
+
+@test "save_config 后二次 load_config 不重复触发旧配置冲突告警" {
+	run env REPO_ROOT="$REPO_ROOT" bash -c '
+    set -euo pipefail
+    tmp_home=$(mktemp -d)
+    HOME="$tmp_home"
+    source "$REPO_ROOT/tools/Watchtower.sh"
+    cat >"$CONFIG_FILE" <<"EOF"
+WATCHTOWER_INCLUDE_LIST="magpie"
+WATCHTOWER_EXCLUDE_LIST="magpie"
+EOF
+    load_config 2>/dev/null
+    WATCHTOWER_SCOPE_MODE="exclude"
+    WATCHTOWER_SCOPE_CONTAINERS="workbuddy2api"
+    save_config
+    warn=$(load_config 2>&1)
+    printf "mode=%s containers=%s warn=[%s]\n" \
+      "$WATCHTOWER_SCOPE_MODE" "$WATCHTOWER_SCOPE_CONTAINERS" "$warn"
+    rm -rf "$tmp_home"
+  '
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"mode=exclude containers=workbuddy2api warn=[]"* ]]
+}
+
+@test "ui_render_plain_menu 分隔线宽度不随正文超宽而折行" {
+	run env REPO_ROOT="$REPO_ROOT" COLUMNS=40 bash -c '
+    source "$REPO_ROOT/utils.sh"
+    out=$(ui_render_plain_menu /dev/stdout "更新范围" "模式: m 全部更新 / i 仅指定 / e 排除指定  [当前: 排除指定]" 2>/dev/null)
+    printf "%s\n" "$out" | grep "─" | awk "{print length(\$0)}"
+  '
+	[ "$output" = "40" ]
 }
 
 @test "分隔线宽度随终端列数 clamp 40-80" {

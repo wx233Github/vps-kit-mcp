@@ -721,6 +721,9 @@ _load_watchtower_module_defaults() {
 }
 
 load_config() {
+	# 旧字段仅用于迁移；每次载入先清零，避免同一进程二次 load 时残留触发重复迁移
+	WATCHTOWER_EXCLUDE_LIST=""
+	WATCHTOWER_INCLUDE_LIST=""
 	if [ ! -f "$CONFIG_FILE" ]; then
 		_load_watchtower_module_defaults
 		WATCHTOWER_EXTRA_ARGS=""
@@ -839,6 +842,8 @@ load_config() {
 			WATCHTOWER_SCOPE_CONTAINERS="$exclude_list"
 		fi
 	fi
+	WATCHTOWER_EXCLUDE_LIST=""
+	WATCHTOWER_INCLUDE_LIST=""
 	# 空容器列表时模式应回到 all，避免留下「仅指定但名单空」的无效状态
 	if [ -z "$WATCHTOWER_SCOPE_CONTAINERS" ]; then
 		WATCHTOWER_SCOPE_MODE="all"
@@ -2216,7 +2221,7 @@ configure_update_scope() {
 			[ -z "$name" ] && continue
 			containers_array+=("$name")
 			case "$status" in
-			Up*) ;;
+			running | Running | Up*) ;;
 			*) stopped_array+=("$name") ;;
 			esac
 		done < <(JB_SUDO_LOG_QUIET="true" run_with_sudo docker ps -a --format '{{.Names}}\t{{.State}}' 2>/dev/null || true)
@@ -2225,7 +2230,7 @@ configure_update_scope() {
 		for item in "${stopped_array[@]}"; do stopped_map["$item"]=1; done
 
 		local -a items_array=()
-		items_array+=("模式: 1) 全部更新   2) 仅指定   3) 排除指定  [当前: $(_watchtower_scope_label "$mode")]")
+		items_array+=("模式: m 全部更新 / i 仅指定 / e 排除指定  [当前: $(_watchtower_scope_label "$mode")]")
 		items_array+=("")
 		local i=0
 		while [ $i -lt ${#containers_array[@]} ]; do
@@ -2251,14 +2256,14 @@ configure_update_scope() {
 		_render_menu "更新范围" "${items_array[@]}"
 
 		local choice
-		read -r -p "请选择 (1/2/3 切换模式, 数字切换容器, c 结束, 回车清空容器): " choice
+		read -r -p "请选择 (m/i/e 切换模式, 数字切换容器, c 结束, 回车清空容器): " choice
 		case "$choice" in
 		c | C) break ;;
-		1 | 2 | 3)
+		m | M | i | I | e | E)
 			case "$choice" in
-			1) mode="all" ;;
-			2) mode="include" ;;
-			3) mode="exclude" ;;
+			m | M) mode="all" ;;
+			i | I) mode="include" ;;
+			e | E) mode="exclude" ;;
 			esac
 			;;
 		"")
