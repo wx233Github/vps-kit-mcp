@@ -4,7 +4,7 @@ setup() {
 	export REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/.." && pwd)"
 }
 
-@test "watchtower exclusion list handles empty map" {
+@test "watchtower update scope handles empty selection" {
   run bash -c '
     set -euo pipefail
     source "$REPO_ROOT/tools/Watchtower.sh"
@@ -14,12 +14,12 @@ setup() {
     run_with_sudo() { :; }
     confirm_action() { return 1; }
 
-    printf "%s\n" "c" | configure_exclusion_list
+    printf "%s\n" "c" | configure_update_scope
   '
   [ "$status" -eq 0 ]
 }
 
-@test "watchtower exclusion list matches container names literally" {
+@test "watchtower exclusion scope matches container names literally" {
   run bash -c '
     set -euo pipefail
     source "$REPO_ROOT/tools/Watchtower.sh"
@@ -44,7 +44,8 @@ setup() {
       return 1
     }
 
-    WATCHTOWER_EXCLUDE_LIST="app-v2.1,db[1]"
+    WATCHTOWER_SCOPE_MODE="exclude"
+    WATCHTOWER_SCOPE_CONTAINERS="app-v2.1,db[1]"
     WATCHTOWER_RUN_MODE="interval"
     WATCHTOWER_CONFIG_INTERVAL="300"
     _start_watchtower_container_logic "300" "test" true

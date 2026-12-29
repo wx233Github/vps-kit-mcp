@@ -417,8 +417,9 @@ TG_BOT_TOKEN=""
 ENCRYPTED_TG_BOT_TOKEN=""
 CONFIG_ENCRYPTED="false"
 TG_CHAT_ID=""
-WATCHTOWER_EXCLUDE_LIST=""
-WATCHTOWER_INCLUDE_LIST=""
+# 更新范围：all=全部 / include=仅指定 / exclude=排除指定
+WATCHTOWER_SCOPE_MODE="all"
+WATCHTOWER_SCOPE_CONTAINERS=""
 WATCHTOWER_EXTRA_ARGS=""
 WATCHTOWER_DEBUG_ENABLED=""
 WATCHTOWER_CONFIG_INTERVAL=""
@@ -706,8 +707,15 @@ _load_watchtower_module_defaults() {
 		default_interval="${WATCHTOWER_DEFAULT_INTERVAL_SECONDS}"
 	fi
 
-	WATCHTOWER_EXCLUDE_LIST="${WATCHTOWER_CONF_EXCLUDE_CONTAINERS:-}"
-	WATCHTOWER_INCLUDE_LIST="${WATCHTOWER_CONF_INCLUDE_CONTAINERS:-}"
+	WATCHTOWER_SCOPE_MODE="all"
+	WATCHTOWER_SCOPE_CONTAINERS=""
+	if [ -n "${WATCHTOWER_CONF_INCLUDE_CONTAINERS:-}" ]; then
+		WATCHTOWER_SCOPE_MODE="include"
+		WATCHTOWER_SCOPE_CONTAINERS="${WATCHTOWER_CONF_INCLUDE_CONTAINERS}"
+	elif [ -n "${WATCHTOWER_CONF_EXCLUDE_CONTAINERS:-}" ]; then
+		WATCHTOWER_SCOPE_MODE="exclude"
+		WATCHTOWER_SCOPE_CONTAINERS="${WATCHTOWER_CONF_EXCLUDE_CONTAINERS}"
+	fi
 	WATCHTOWER_CONFIG_INTERVAL="$default_interval"
 	WATCHTOWER_NOTIFY_ON_NO_UPDATES="$(_normalize_bool_value "${WATCHTOWER_CONF_NOTIFY_ON_NO_UPDATES:-}" "${WATCHTOWER_DEFAULT_NOTIFY_ON_NO_UPDATES}")"
 }
@@ -715,7 +723,6 @@ _load_watchtower_module_defaults() {
 load_config() {
 	if [ ! -f "$CONFIG_FILE" ]; then
 		_load_watchtower_module_defaults
-		WATCHTOWER_INCLUDE_LIST=""
 		WATCHTOWER_EXTRA_ARGS=""
 		WATCHTOWER_ENABLED="false"
 		WATCHTOWER_HOST_ALIAS=$(hostname | cut -d'.' -f1 | tr -d '\n')
@@ -762,8 +769,8 @@ load_config() {
 		TG_BOT_TOKEN="$decrypted_token"
 	fi
 
-	WATCHTOWER_EXCLUDE_LIST="${WATCHTOWER_EXCLUDE_LIST:-}"
-	WATCHTOWER_INCLUDE_LIST="${WATCHTOWER_INCLUDE_LIST:-}"
+	WATCHTOWER_SCOPE_MODE="${WATCHTOWER_SCOPE_MODE:-all}"
+	WATCHTOWER_SCOPE_CONTAINERS="${WATCHTOWER_SCOPE_CONTAINERS:-}"
 	WATCHTOWER_EXTRA_ARGS="${WATCHTOWER_EXTRA_ARGS:-}"
 	WATCHTOWER_DEBUG_ENABLED="${WATCHTOWER_DEBUG_ENABLED:-false}"
 	WATCHTOWER_CONFIG_INTERVAL="${WATCHTOWER_CONFIG_INTERVAL:-${WATCHTOWER_CONF_DEFAULT_INTERVAL:-${WATCHTOWER_DEFAULT_INTERVAL_SECONDS}}}"
@@ -786,50 +793,55 @@ load_config() {
 	WATCHTOWER_NOTIFY_ON_NO_UPDATES="$(_normalize_bool_value "${WATCHTOWER_NOTIFY_ON_NO_UPDATES:-${WATCHTOWER_CONF_NOTIFY_ON_NO_UPDATES:-}}" "${WATCHTOWER_DEFAULT_NOTIFY_ON_NO_UPDATES}")"
 	_repair_watchtower_loaded_config
 
-	if [ -n "${WATCHTOWER_EXCLUDE_LIST:-}" ]; then
-		local old_ifs migrated_list=""
-		old_ifs="${IFS:-}"
-		IFS=',' read -r -a _exclude_items <<<"${WATCHTOWER_EXCLUDE_LIST}"
-		IFS="${old_ifs}"
-		local item normalized
-		for item in "${_exclude_items[@]}"; do
-			normalized="$(printf '%s' "$item" | tr -d '[:space:]')"
-			[ -z "$normalized" ] && continue
-			case "$normalized" in
-			portainer | portainer_agent) ;;
-			*)
-				if [ -z "$migrated_list" ]; then
-					migrated_list="$normalized"
-				else
-					migrated_list+=" ,$normalized"
-				fi
-				;;
-			esac
-		done
-		WATCHTOWER_EXCLUDE_LIST="${migrated_list// /}"
-	fi
-
-	# 更新范围（白名单）：去掉空白与自身容器，空值表示监控全部容器
-	if [ -n "${WATCHTOWER_INCLUDE_LIST:-}" ]; then
-		local old_ifs_inc="${IFS:-}" inc_item inc_list=""
-		local -a _include_items=()
-		IFS=',' read -r -a _include_items <<<"${WATCHTOWER_INCLUDE_LIST}"
+	# 兼容旧配置：两张名单合并为单一模式，include 优先于 exclude；
+	# 两张名单都填了同一容器时视为冲突，退回 all 避免误更新。
+	if [ -n "${WATCHTOWER_SCOPE_MODE:-}" ] && [ "${WATCHTOWER_SCOPE_MODE}" != "all" ] && [ "${WATCHTOWER_SCOPE_MODE}" != "include" ] && [ "${WATCHTOWER_SCOPE_MODE}" != "exclude" ]; then
+		log_warn "更新范围模式无效: ${WATCHTOWER_SCOPE_MODE}，已回退全部。"
+		WATCHTOWER_SCOPE_MODE="all"
+		WATCHTOWER_SCOPE_CONTAINERS=""
+	elif [ -n "${WATCHTOWER_EXCLUDE_LIST:-}" ] || [ -n "${WATCHTOWER_INCLUDE_LIST:-}" ]; then
+		local old_ifs_inc="${IFS:-}" inc_item include_list="" exclude_list=""
+		local -a _include_items=() _exclude_items=()
+		IFS=','
+		read -r -a _include_items <<<"${WATCHTOWER_INCLUDE_LIST:-}"
+		read -r -a _exclude_items <<<"${WATCHTOWER_EXCLUDE_LIST:-}"
 		IFS="${old_ifs_inc}"
+		local -A legacy_seen=()
+		local conflict="false"
 		for inc_item in "${_include_items[@]}"; do
 			inc_item="$(printf '%s' "$inc_item" | tr -d '[:space:]')"
 			[ -z "$inc_item" ] && continue
 			case "$inc_item" in
-			watchtower | watchtower-once) ;;
+			watchtower | watchtower-once | portainer | portainer_agent) ;;
+			*) legacy_seen["$inc_item"]=1; include_list+="${include_list:+,}$inc_item" ;;
+			esac
+		done
+		for inc_item in "${_exclude_items[@]}"; do
+			inc_item="$(printf '%s' "$inc_item" | tr -d '[:space:]')"
+			[ -z "$inc_item" ] && continue
+			case "$inc_item" in
+			watchtower | watchtower-once | portainer | portainer_agent) ;;
 			*)
-				if [ -z "$inc_list" ]; then
-					inc_list="$inc_item"
-				else
-					inc_list+=",$inc_item"
-				fi
+				[ -n "${legacy_seen[$inc_item]+_}" ] && conflict="true"
+				exclude_list+="${exclude_list:+,}$inc_item"
 				;;
 			esac
 		done
-		WATCHTOWER_INCLUDE_LIST="$inc_list"
+		if [ "$conflict" = "true" ]; then
+			log_warn "旧配置的忽略名单与更新范围存在冲突，已回退为更新全部容器，请重新指定范围。"
+			WATCHTOWER_SCOPE_MODE="all"
+			WATCHTOWER_SCOPE_CONTAINERS=""
+		elif [ -n "$include_list" ]; then
+			WATCHTOWER_SCOPE_MODE="include"
+			WATCHTOWER_SCOPE_CONTAINERS="$include_list"
+		elif [ -n "$exclude_list" ]; then
+			WATCHTOWER_SCOPE_MODE="exclude"
+			WATCHTOWER_SCOPE_CONTAINERS="$exclude_list"
+		fi
+	fi
+	# 空容器列表时模式应回到 all，避免留下「仅指定但名单空」的无效状态
+	if [ -z "$WATCHTOWER_SCOPE_CONTAINERS" ]; then
+		WATCHTOWER_SCOPE_MODE="all"
 	fi
 }
 
@@ -861,8 +873,8 @@ CONFIG_ENCRYPTED="${CONFIG_ENCRYPTED}"
 ENCRYPTED_TG_BOT_TOKEN="${final_encrypted_token}"
 TG_BOT_TOKEN="${plain_token_to_write}"
 TG_CHAT_ID="${TG_CHAT_ID}"
-WATCHTOWER_EXCLUDE_LIST="${WATCHTOWER_EXCLUDE_LIST}"
-WATCHTOWER_INCLUDE_LIST="${WATCHTOWER_INCLUDE_LIST}"
+WATCHTOWER_SCOPE_MODE="${WATCHTOWER_SCOPE_MODE}"
+WATCHTOWER_SCOPE_CONTAINERS="${WATCHTOWER_SCOPE_CONTAINERS}"
 WATCHTOWER_EXTRA_ARGS="${WATCHTOWER_EXTRA_ARGS}"
 WATCHTOWER_DEBUG_ENABLED="${WATCHTOWER_DEBUG_ENABLED}"
 WATCHTOWER_CONFIG_INTERVAL="${WATCHTOWER_CONFIG_INTERVAL}"
@@ -1716,49 +1728,38 @@ _start_watchtower_container_logic() {
 		fi
 		wt_args+=("${parsed_extra_tokens[@]}")
 	fi
-	local final_exclude_list="${WATCHTOWER_EXCLUDE_LIST}"
-	local final_include_list="${WATCHTOWER_INCLUDE_LIST:-}"
-	if [ -n "$final_exclude_list" ] || [ -n "$final_include_list" ]; then
-		local -A excluded_map=()
-		local -A include_map=()
-		local old_ifs="${IFS:-}"
-		local list_item=""
-		excluded_map["watchtower"]=1
-		excluded_map["watchtower-once"]=1
+	local scope_mode="${WATCHTOWER_SCOPE_MODE:-all}"
+	local scope_containers="${WATCHTOWER_SCOPE_CONTAINERS:-}"
+	if [ "$scope_mode" != "all" ] && [ -n "$scope_containers" ]; then
+		local -A scope_map=()
+		local old_ifs="${IFS:-}" scope_item=""
 		IFS=','
-		read -r -a _excluded_items <<<"$final_exclude_list"
+		read -r -a _scope_items <<<"$scope_containers"
 		IFS="$old_ifs"
-		while IFS= read -r list_item; do
-			list_item=$(printf '%s' "$list_item" | xargs)
-			[ -n "$list_item" ] && excluded_map["$list_item"]=1
-		done < <(printf '%s\n' "${_excluded_items[@]}")
-		if [ -n "$final_include_list" ]; then
-			IFS=','
-			read -r -a _include_scope_items <<<"$final_include_list"
-			IFS="$old_ifs"
-			while IFS= read -r list_item; do
-				list_item=$(printf '%s' "$list_item" | xargs)
-				[ -n "$list_item" ] && include_map["$list_item"]=1
-			done < <(printf '%s\n' "${_include_scope_items[@]}")
-		fi
+		while IFS= read -r scope_item; do
+			scope_item=$(printf '%s' "$scope_item" | xargs)
+			[ -n "$scope_item" ] && scope_map["$scope_item"]=1
+		done < <(printf '%s\n' "${_scope_items[@]}")
 		while IFS= read -r container_name; do
 			[ -z "$container_name" ] && continue
-			if [ -n "${excluded_map[$container_name]+_}" ]; then
-				continue
+			case "$container_name" in
+			watchtower | watchtower-once) continue ;;
+			esac
+			if [ "$scope_mode" = "include" ]; then
+				[ -n "${scope_map[$container_name]+_}" ] && container_names+=("$container_name")
+			else
+				[ -z "${scope_map[$container_name]+_}" ] && container_names+=("$container_name")
 			fi
-			# 配置了更新范围时，只监控范围内的容器（白名单语义）
-			if [ ${#include_map[@]} -gt 0 ] && [ -z "${include_map[$container_name]+_}" ]; then
-				continue
-			fi
-			container_names+=("$container_name")
 		done < <(JB_SUDO_LOG_QUIET="true" run_with_sudo docker ps --format '{{.Names}}' 2>/dev/null || true)
-		# 白名单非空却无匹配容器时必须报错，不能退回"监控全部"误更新
-		if [ ${#container_names[@]} -eq 0 ] && { [ "$interactive_mode" = "false" ] || [ ${#include_map[@]} -gt 0 ]; }; then
-			log_error "更新范围/忽略名单导致监控范围为空，服务无法启动。"
+		# 范围为空时报错，绝不能退回"监控全部"导致误更新
+		if [ ${#container_names[@]} -eq 0 ] && { [ "$interactive_mode" = "false" ] || [ "$scope_mode" = "include" ]; }; then
+			log_error "更新范围(${scope_mode}) 内没有可监控的运行中容器，服务无法启动；请调整范围后重建。"
 			return "${ERR_CONFIG}"
 		fi
-		[ "$interactive_mode" = "false" ] && log_info "计算后的监控范围: ${container_names[*]}"
-	else [ "$interactive_mode" = "false" ] && log_info "未配置更新/忽略名单，将监控所有容器。"; fi
+		[ "$interactive_mode" = "false" ] && log_info "计算后的监控范围(${scope_mode}): ${container_names[*]:-全部}"
+	else
+		[ "$interactive_mode" = "false" ] && log_info "更新范围为全部，将监控所有容器。"
+	fi
 	if [ "$interactive_mode" = "false" ]; then echo "⬇️ 正在拉取 Watchtower 镜像..."; fi
 	wt_image=$(_resolve_watchtower_image || true)
 	if [ -z "$wt_image" ]; then
@@ -2186,197 +2187,90 @@ _configure_schedule() {
 	fi
 }
 
-configure_exclusion_list() {
-	local -A excluded_map=()
-	local initial_exclude_list="${WATCHTOWER_EXCLUDE_LIST:-}"
-
-	if [ -n "$initial_exclude_list" ]; then
-		local old_ifs="${IFS:-}"
-		IFS=','
-		for container_name in $initial_exclude_list; do
-			container_name=$(echo "$container_name" | xargs)
-			if [ -n "$container_name" ]; then
-				excluded_map["$container_name"]=1
-			fi
-		done
-		IFS="${old_ifs}"
-	fi
-
-	while true; do
-		if should_clear_screen "watchtower:configure_exclusion_list"; then clear; fi
-
-		local -a all_containers_array=()
-		while IFS= read -r line; do
-			all_containers_array+=("$line")
-		done < <(JB_SUDO_LOG_QUIET="true" run_with_sudo docker ps --format '{{.Names}}' 2>/dev/null || echo "")
-
-		local -a items_array=()
-		local i=0
-		while [ $i -lt ${#all_containers_array[@]} ]; do
-			local container="${all_containers_array[$i]}"
-			local is_excluded=" "
-			if [ -n "${excluded_map[$container]+_}" ]; then is_excluded="✔"; fi
-			items_array+=("$((i + 1)). [${GREEN}${is_excluded}${NC}] $container")
-			i=$((i + 1))
-		done
-
-		items_array+=("")
-
-		local current_excluded_display="无"
-		if [ ${#excluded_map[@]} -gt 0 ]; then
-			local keys=()
-			for key in "${!excluded_map[@]}"; do
-				keys+=("$key")
-			done
-			if [ ${#keys[@]} -gt 0 ]; then
-				local old_ifs="${IFS:-}"
-				IFS=','
-				current_excluded_display="${keys[*]}"
-				IFS="${old_ifs}"
-			fi
-		fi
-
-		items_array+=("${CYAN}当前忽略: ${current_excluded_display}${NC}")
-		_render_menu "配置忽略更新的容器" "${items_array[@]}"
-
-		local choice
-		read -r -p "请选择 (数字切换, c 结束, 回车清空): " choice
-
-		case "$choice" in
-		c | C) break ;;
-		"")
-			if [ ${#excluded_map[@]} -eq 0 ]; then
-				log_info "当前列表已为空。"
-				sleep 1
-				continue
-			fi
-			if confirm_action "确定要清空忽略名单吗？"; then
-				excluded_map=()
-				log_info "已清空。"
-			else
-				log_info "取消。"
-			fi
-			sleep 1
-			continue
-			;;
-		*)
-			local clean_choice
-			clean_choice=$(echo "$choice" | tr -d ' ')
-			if [ -z "$clean_choice" ]; then
-				log_warn "输入无效。"
-				sleep 1
-				continue
-			fi
-
-			local -a selected_indices=()
-			IFS=',' read -r -a selected_indices <<<"$clean_choice"
-			local has_invalid_input=false
-
-			for index in "${selected_indices[@]}"; do
-				if [[ "$index" =~ ^[0-9]+$ ]] && [ "$index" -ge 1 ] && [ "$index" -le ${#all_containers_array[@]} ]; then
-					local target_container="${all_containers_array[$((index - 1))]}"
-					if [ -n "${excluded_map[$target_container]+_}" ]; then
-						unset "excluded_map[$target_container]"
-					else
-						excluded_map["$target_container"]=1
-					fi
-				elif [ -n "$index" ]; then
-					has_invalid_input=true
-				fi
-			done
-
-			if [ "$has_invalid_input" = "true" ]; then
-				log_warn "输入无效。"
-				sleep 1.5
-			fi
-			;;
-		esac
-	done
-
-	local final_excluded_list=""
-	if [ ${#excluded_map[@]} -gt 0 ]; then
-		local keys=()
-		for key in "${!excluded_map[@]}"; do
-			keys+=("$key")
-		done
-		if [ ${#keys[@]} -gt 0 ]; then
-			local old_ifs="${IFS:-}"
-			IFS=','
-			final_excluded_list="${keys[*]}"
-			IFS="${old_ifs}"
-		fi
-	fi
-	WATCHTOWER_EXCLUDE_LIST="$final_excluded_list"
+# 单一更新范围选择：全部 / 仅指定 / 排除指定。
+# 容器列表取 docker ps -a，已停止的容器照常显示并标注，避免清空时误删历史名字。
+_watchtower_scope_label() {
+	case "${1:-all}" in
+	include) printf '%s' "仅指定" ;;
+	exclude) printf '%s' "排除指定" ;;
+	*) printf '%s' "全部" ;;
+	esac
 }
 
-configure_include_list() {
-	local -A included_map=()
-	local initial_include_list="${WATCHTOWER_INCLUDE_LIST:-}"
-
-	if [ -n "$initial_include_list" ]; then
-		local old_ifs="${IFS:-}"
-		IFS=','
-		for container_name in $initial_include_list; do
-			container_name=$(echo "$container_name" | xargs)
-			if [ -n "$container_name" ]; then
-				included_map["$container_name"]=1
-			fi
-		done
-		IFS="${old_ifs}"
-	fi
+configure_update_scope() {
+	local mode="${WATCHTOWER_SCOPE_MODE:-all}"
+	local -A selected_map=()
+	local old_ifs="${IFS:-}" item=""
+	IFS=','
+	for item in ${WATCHTOWER_SCOPE_CONTAINERS:-}; do
+		item="$(printf '%s' "$item" | xargs)"
+		[ -n "$item" ] && selected_map["$item"]=1
+	done
+	IFS="${old_ifs}"
 
 	while true; do
-		if should_clear_screen "watchtower:configure_include_list"; then clear; fi
+		if should_clear_screen "watchtower:configure_update_scope"; then clear; fi
 
-		local -a all_containers_array=()
-		while IFS= read -r line; do
-			all_containers_array+=("$line")
-		done < <(JB_SUDO_LOG_QUIET="true" run_with_sudo docker ps --format '{{.Names}}' 2>/dev/null || echo "")
+		local -a containers_array=() stopped_array=()
+		while IFS=$'\t' read -r name status; do
+			[ -z "$name" ] && continue
+			containers_array+=("$name")
+			case "$status" in
+			Up*) ;;
+			*) stopped_array+=("$name") ;;
+			esac
+		done < <(JB_SUDO_LOG_QUIET="true" run_with_sudo docker ps -a --format '{{.Names}}\t{{.State}}' 2>/dev/null || true)
+
+		local -A stopped_map=()
+		for item in "${stopped_array[@]}"; do stopped_map["$item"]=1; done
 
 		local -a items_array=()
+		items_array+=("模式: 1) 全部更新   2) 仅指定   3) 排除指定  [当前: $(_watchtower_scope_label "$mode")]")
+		items_array+=("")
 		local i=0
-		while [ $i -lt ${#all_containers_array[@]} ]; do
-			local container="${all_containers_array[$i]}"
-			local is_included=" "
-			if [ -n "${included_map[$container]+_}" ]; then is_included="✔"; fi
-			items_array+=("$((i + 1)). [${GREEN}${is_included}${NC}] $container")
+		while [ $i -lt ${#containers_array[@]} ]; do
+			local container="${containers_array[$i]}"
+			local mark=" "
+			[ -n "${selected_map[$container]+_}" ] && mark="${GREEN}✔${NC}"
+			local state_note=""
+			[ -n "${stopped_map[$container]+_}" ] && state_note=" ${YELLOW}[已停止]${NC}"
+			items_array+=("$((i + 1)). [${mark}] ${container}${state_note}")
 			i=$((i + 1))
 		done
-
 		items_array+=("")
-
-		local current_included_display="全部（未限制）"
-		if [ ${#included_map[@]} -gt 0 ]; then
+		local selected_display="无"
+		if [ ${#selected_map[@]} -gt 0 ]; then
 			local keys=()
-			for key in "${!included_map[@]}"; do
-				keys+=("$key")
-			done
-			if [ ${#keys[@]} -gt 0 ]; then
-				local old_ifs="${IFS:-}"
-				IFS=','
-				current_included_display="${keys[*]}"
-				IFS="${old_ifs}"
-			fi
+			for item in "${!selected_map[@]}"; do keys+=("$item"); done
+			local old_ifs_display="${IFS:-}"
+			IFS=','
+			selected_display="${keys[*]}"
+			IFS="${old_ifs_display}"
 		fi
-
-		items_array+=("${CYAN}当前更新范围: ${current_included_display}${NC}")
-		items_array+=("${GRAY}未指定范围表示更新全部容器；被忽略名单排除的仍不会更新${NC}")
-		_render_menu "指定更新范围" "${items_array[@]}"
+		items_array+=("${CYAN}当前范围: $(_watchtower_scope_label "$mode") · ${selected_display}${NC}")
+		_render_menu "更新范围" "${items_array[@]}"
 
 		local choice
-		read -r -p "请选择 (数字切换, c 结束, 回车清空=更新全部): " choice
-
+		read -r -p "请选择 (1/2/3 切换模式, 数字切换容器, c 结束, 回车清空容器): " choice
 		case "$choice" in
 		c | C) break ;;
+		1 | 2 | 3)
+			case "$choice" in
+			1) mode="all" ;;
+			2) mode="include" ;;
+			3) mode="exclude" ;;
+			esac
+			;;
 		"")
-			if [ ${#included_map[@]} -eq 0 ]; then
-				log_info "当前名单已为空，将更新全部容器。"
+			if [ ${#selected_map[@]} -eq 0 ]; then
+				log_info "当前未选择容器。"
 				sleep 1
 				continue
 			fi
-			if confirm_action "确定要清空范围限制（改为更新全部容器）吗？"; then
-				included_map=()
-				log_info "已清空。"
+			if confirm_action "确定要清空已选容器吗？"; then
+				selected_map=()
+				mode="all"
+				log_info "已清空，模式回到全部。"
 			else
 				log_info "取消。"
 			fi
@@ -2391,24 +2285,22 @@ configure_include_list() {
 				sleep 1
 				continue
 			fi
-
 			local -a selected_indices=()
 			IFS=',' read -r -a selected_indices <<<"$clean_choice"
 			local has_invalid_input=false
-
 			for index in "${selected_indices[@]}"; do
-				if [[ "$index" =~ ^[0-9]+$ ]] && [ "$index" -ge 1 ] && [ "$index" -le ${#all_containers_array[@]} ]; then
-					local target_container="${all_containers_array[$((index - 1))]}"
-					if [ -n "${included_map[$target_container]+_}" ]; then
-						unset "included_map[$target_container]"
+				if [[ "$index" =~ ^[0-9]+$ ]] && [ "$index" -ge 1 ] && [ "$index" -le ${#containers_array[@]} ]; then
+					local target_container="${containers_array[$((index - 1))]}"
+					if [ -n "${selected_map[$target_container]+_}" ]; then
+						unset "selected_map[$target_container]"
 					else
-						included_map["$target_container"]=1
+						selected_map["$target_container"]=1
 					fi
+					[ "$mode" = "all" ] && mode="exclude"
 				elif [ -n "$index" ]; then
 					has_invalid_input=true
 				fi
 			done
-
 			if [ "$has_invalid_input" = "true" ]; then
 				log_warn "输入无效。"
 				sleep 1.5
@@ -2417,20 +2309,18 @@ configure_include_list() {
 		esac
 	done
 
-	local final_included_list=""
-	if [ ${#included_map[@]} -gt 0 ]; then
+	local final_list=""
+	if [ ${#selected_map[@]} -gt 0 ]; then
 		local keys=()
-		for key in "${!included_map[@]}"; do
-			keys+=("$key")
-		done
-		if [ ${#keys[@]} -gt 0 ]; then
-			local old_ifs="${IFS:-}"
-			IFS=','
-			final_included_list="${keys[*]}"
-			IFS="${old_ifs}"
-		fi
+		for item in "${!selected_map[@]}"; do keys+=("$item"); done
+		local old_ifs_final="${IFS:-}"
+		IFS=','
+		final_list="${keys[*]}"
+		IFS="${old_ifs_final}"
 	fi
-	WATCHTOWER_INCLUDE_LIST="$final_included_list"
+	[ -z "$final_list" ] && mode="all"
+	WATCHTOWER_SCOPE_MODE="$mode"
+	WATCHTOWER_SCOPE_CONTAINERS="$final_list"
 }
 
 configure_watchtower() {
@@ -2442,7 +2332,7 @@ configure_watchtower() {
 		return "${ERR_OK}"
 	fi
 	sleep 1
-	configure_exclusion_list
+	configure_update_scope
 	local extra_args_choice
 	extra_args_choice=$(_prompt_user_input "是否配置额外参数？(y/N, 当前: ${WATCHTOWER_EXTRA_ARGS:-无}): " "")
 	local temp_extra_args="${WATCHTOWER_EXTRA_ARGS:-}"
@@ -2460,7 +2350,6 @@ configure_watchtower() {
 	local temp_debug_enabled="false"
 	if echo "$debug_choice" | grep -qE '^[Yy]$'; then temp_debug_enabled="true"; fi
 
-	local final_exclude_list_display="${WATCHTOWER_EXCLUDE_LIST:-无}"
 	local mode_display
 	mode_display="间隔循环 ($(_format_seconds_to_human "${WATCHTOWER_CONFIG_INTERVAL:-0}"))"
 	if [[ "$WATCHTOWER_RUN_MODE" == "cron" || "$WATCHTOWER_RUN_MODE" == "aligned" ]]; then
@@ -2468,8 +2357,7 @@ configure_watchtower() {
 	fi
 	local -a confirm_array=(
 		"运行模式: $mode_display"
-		"忽略名单: ${final_exclude_list_display//,/, }"
-		"更新范围: ${WATCHTOWER_INCLUDE_LIST:-全部（未限制）}"
+		"更新范围: $(_watchtower_scope_label "${WATCHTOWER_SCOPE_MODE:-all}")${WATCHTOWER_SCOPE_CONTAINERS:+ (${WATCHTOWER_SCOPE_CONTAINERS//,/, })}"
 		"额外参数: ${temp_extra_args:-无}"
 		"调试模式: $temp_debug_enabled"
 	)
@@ -2824,8 +2712,8 @@ show_watchtower_details() {
 # --- 修复: 高级参数编辑器 (移除冗余选项) ---
 view_and_edit_config() {
 	local -a config_items=(
-		"忽略名单|WATCHTOWER_EXCLUDE_LIST|string_list"
-		"指定更新范围|WATCHTOWER_INCLUDE_LIST|string_list"
+		"更新范围|WATCHTOWER_SCOPE_MODE|scope"
+		"范围容器|WATCHTOWER_SCOPE_CONTAINERS|string_list"
 		"额外参数|WATCHTOWER_EXTRA_ARGS|string"
 		"调试模式|WATCHTOWER_DEBUG_ENABLED|bool"
 		"主镜像仓库|WATCHTOWER_IMAGE_PRIMARY_REPO|string"
@@ -2879,6 +2767,10 @@ view_and_edit_config() {
 					color="${CYAN}"
 					display_text="无"
 				fi
+				;;
+			scope)
+				display_text=$(_watchtower_scope_label "$current_value")
+				color="${GREEN}"
 				;;
 			bool)
 				if [ "$current_value" = "true" ]; then
@@ -2938,11 +2830,12 @@ view_and_edit_config() {
 		local current_value="${!var_name}"
 
 		case "$type" in
+		scope)
+			configure_update_scope
+			;;
 		string | string_list)
-			if [ "$var_name" = "WATCHTOWER_EXCLUDE_LIST" ]; then
-				configure_exclusion_list
-			elif [ "$var_name" = "WATCHTOWER_INCLUDE_LIST" ]; then
-				configure_include_list
+			if [ "$var_name" = "WATCHTOWER_SCOPE_CONTAINERS" ]; then
+				configure_update_scope
 			else
 				local masked_value="[未设置]"
 				if [ -n "$current_value" ]; then
@@ -3002,7 +2895,7 @@ config_center_menu() {
 		local -a items=(
 			"1. 通知与安全设置 (Telegram/别名/加密)"
 			"2. 高级参数编辑器"
-			"3. 指定更新范围 (按容器白名单)"
+			"3. 指定更新范围 (全部 / 仅指定 / 排除指定)"
 		)
 		_render_menu "⚙️ 配置中心 ⚙️" "统一管理通知、安全与高级参数" "" "${items[@]}"
 		local c
@@ -3010,7 +2903,7 @@ config_center_menu() {
 		case "$c" in
 		1) notification_menu ;;
 		2) view_and_edit_config ;;
-		3) configure_include_list && save_config && _prompt_rebuild_if_needed ;;
+		3) configure_update_scope && save_config && _prompt_rebuild_if_needed ;;
 		"") return 0 ;;
 		*)
 			log_warn "无效选项。"

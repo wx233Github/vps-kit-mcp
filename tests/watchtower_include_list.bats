@@ -1,8 +1,10 @@
 #!/usr/bin/env bats
 # Coverage Matrix
-# - _start_watchtower_container_logic: 配置更新范围时只把范围内的容器交给 docker run
-# - _start_watchtower_container_logic: 忽略名单优先，命中后范围为空则拒绝启动
-# - _start_watchtower_container_logic: 名单为空时维持监控全部容器
+# - _start_watchtower_container_logic: include 模式只更新范围内容器
+# - _start_watchtower_container_logic: exclude 模式排除范围内容器
+# - _start_watchtower_container_logic: include 模式无匹配容器时拒绝启动
+# - load_config: 旧两名单迁移到单一模式（include 优先 / 冲突回退 all）
+# - configure_update_scope: 已停止容器保留并标注「已停止」
 # - _watchtower_rule_width / log_rule: 分隔线宽度随终端列数 clamp 40-80
 
 setup() {
@@ -10,8 +12,8 @@ setup() {
 }
 
 _run_scope() {
-	# $1=include $2=exclude 其余透传；复用同一套 docker stub
-	run bash -c '
+	# $1=mode $2=containers；复用同一套 docker stub
+	run env SCOPE_MODE="$1" SCOPE_CONTAINERS="$2" REPO_ROOT="$REPO_ROOT" bash -c '
     set -euo pipefail
     source "$REPO_ROOT/tools/Watchtower.sh"
     trace=$(mktemp)
@@ -36,8 +38,8 @@ _run_scope() {
       fi
       return 1
     }
-    WATCHTOWER_INCLUDE_LIST="$1"
-    WATCHTOWER_EXCLUDE_LIST="$2"
+    WATCHTOWER_SCOPE_MODE="$SCOPE_MODE"
+    WATCHTOWER_SCOPE_CONTAINERS="$SCOPE_CONTAINERS"
     WATCHTOWER_RUN_MODE="interval"
     WATCHTOWER_CONFIG_INTERVAL="300"
     WATCHTOWER_DEBUG_ENABLED="false"
@@ -48,11 +50,11 @@ _run_scope() {
     echo "rc=$rc"
     cat "$trace"
     rm -f "$trace"
-  ' _ "$1" "$2"
+  '
 }
 
-@test "更新范围非空时只更新范围内的容器" {
-	_run_scope "app-a,plain" ""
+@test "include 模式只更新范围内的容器" {
+	_run_scope "include" "app-a,plain"
 	[ "$status" -eq 0 ]
 	[[ "$output" == *"rc=0"* ]]
 	[[ "$output" == *"app-a"* ]]
@@ -60,20 +62,103 @@ _run_scope() {
 	[[ "$output" != *"app-b"* ]]
 }
 
-@test "忽略名单优先，命中后范围为空则拒绝启动" {
-	_run_scope "app-a" "app-a"
+@test "exclude 模式排除范围内的容器" {
+	_run_scope "exclude" "app-a,app-b"
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"rc=0"* ]]
+	[[ "$output" == *"plain"* ]]
+	[[ "$output" != *"app-a"* ]]
+	[[ "$output" != *"app-b"* ]]
+}
+
+@test "include 模式无匹配容器时拒绝启动" {
+	_run_scope "include" "missing"
 	[ "$status" -eq 0 ]
 	[[ "$output" == *"rc=5"* ]]
+	[[ "$output" == *"更新范围(include) 内没有可监控的运行中容器"* ]]
 	[[ "$output" != *"docker run"* ]]
 }
 
-@test "名单为空时监控全部容器" {
-	_run_scope "" ""
+@test "all 模式监控全部容器" {
+	_run_scope "all" ""
 	[ "$status" -eq 0 ]
 	[[ "$output" == *"rc=0"* ]]
-	# 空名单=监控全部，docker run 不追加任何容器名
 	[[ "$output" == *"img:latest"* ]]
 	[[ "$output" != *"app-a"* ]]
+}
+
+@test "load_config 将旧 include 名单迁移为单一 include 模式" {
+	run env REPO_ROOT="$REPO_ROOT" bash -c '
+    set -euo pipefail
+    tmp_home=$(mktemp -d)
+    HOME="$tmp_home"
+    source "$REPO_ROOT/tools/Watchtower.sh"
+    cat >"$CONFIG_FILE" <<"EOF"
+WATCHTOWER_INCLUDE_LIST="app-a,plain"
+EOF
+    load_config
+    printf "%s|%s\n" "$WATCHTOWER_SCOPE_MODE" "$WATCHTOWER_SCOPE_CONTAINERS"
+  '
+	[ "$status" -eq 0 ]
+	[ "$output" = "include|app-a,plain" ]
+}
+
+@test "load_config 将旧 exclude 名单迁移为单一 exclude 模式" {
+	run env REPO_ROOT="$REPO_ROOT" bash -c '
+    set -euo pipefail
+    tmp_home=$(mktemp -d)
+    HOME="$tmp_home"
+    source "$REPO_ROOT/tools/Watchtower.sh"
+    cat >"$CONFIG_FILE" <<"EOF"
+WATCHTOWER_EXCLUDE_LIST="magpie,cli-proxy-api"
+EOF
+    load_config
+    printf "%s|%s\n" "$WATCHTOWER_SCOPE_MODE" "$WATCHTOWER_SCOPE_CONTAINERS"
+  '
+	[ "$status" -eq 0 ]
+	[ "$output" = "exclude|magpie,cli-proxy-api" ]
+}
+
+@test "load_config 遇旧两名单冲突时退回 all，不误更新" {
+	run env REPO_ROOT="$REPO_ROOT" bash -c '
+    set -euo pipefail
+    tmp_home=$(mktemp -d)
+    HOME="$tmp_home"
+    source "$REPO_ROOT/tools/Watchtower.sh"
+    cat >"$CONFIG_FILE" <<"EOF"
+WATCHTOWER_INCLUDE_LIST="magpie"
+WATCHTOWER_EXCLUDE_LIST="magpie"
+EOF
+    load_config 2>/dev/null
+    printf "%s|%s\n" "$WATCHTOWER_SCOPE_MODE" "$WATCHTOWER_SCOPE_CONTAINERS"
+  '
+	[ "$status" -eq 0 ]
+	[ "$output" = "all|" ]
+}
+
+@test "configure_update_scope 保留已停止容器并标注已停止" {
+	run env REPO_ROOT="$REPO_ROOT" bash -c '
+    set -euo pipefail
+    source "$REPO_ROOT/tools/Watchtower.sh"
+    should_clear_screen() { return 1; }
+    confirm_action() { return 1; }
+    run_with_sudo() {
+      if [ "$1" = docker ] && [ "$2" = ps ] && [ "$3" = -a ]; then
+        printf "cli-proxy-api\texited\n"
+        printf "workbuddy2api\texited\n"
+        printf "magpie\tUp 2 hours\n"
+        return 0
+      fi
+      return 1
+    }
+    WATCHTOWER_SCOPE_MODE="exclude"
+    WATCHTOWER_SCOPE_CONTAINERS="workbuddy2api"
+    printf "%s\n" "c" | configure_update_scope
+  '
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"workbuddy2api"* ]]
+	[[ "$output" == *"已停止"* ]]
+	[[ "$output" == *"当前范围: 排除指定 · workbuddy2api"* ]]
 }
 
 @test "分隔线宽度随终端列数 clamp 40-80" {
