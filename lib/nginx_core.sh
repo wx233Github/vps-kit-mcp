@@ -370,6 +370,10 @@ _tx_emit_marker() {
 	if [ "${LOG_HIDE_TX_PREFIX:-true}" = "true" ]; then
 		output_msg="${msg}"
 	fi
+	if [ "${TX_SCREEN_SILENT:-false}" = "true" ] && [ "$level" != "ERROR" ]; then
+		( QUIET_MODE=true; _log_emit "$level" "$log_msg" "$ctx_prefix" "true" "$output_msg" )
+		return 0
+	fi
 	_log_emit "$level" "$log_msg" "$ctx_prefix" "true" "$output_msg"
 }
 

@@ -168,6 +168,22 @@ check_and_auto_renew_certs() {
 	return 0
 }
 
+# 证书/配置操作完成后的结果摘要（耗时、证书与私钥路径、上线地址）
+_print_cert_result_summary() {
+	local domain="${1:-}" mode="${2:-standard}"
+	[ -n "${LAST_CERT_ELAPSED:-}${LAST_CERT_CERT:-}${LAST_CERT_KEY:-}" ] || return 0
+	printf '\n'
+	if [ "$mode" = "cert_only" ]; then
+		printf ' %b✔%b 证书已就绪\n' "$GREEN" "$NC"
+	elif [ -n "$domain" ]; then
+		printf ' %b✔%b 网站已上线: https://%s\n' "$GREEN" "$NC" "$domain"
+	fi
+	[ -n "${LAST_CERT_ELAPSED:-}" ] && printf '   耗时: %s\n' "$LAST_CERT_ELAPSED"
+	[ -n "${LAST_CERT_CERT:-}" ] && printf '   证书路径: %s\n' "$LAST_CERT_CERT"
+	[ -n "${LAST_CERT_KEY:-}" ] && printf '   私钥路径: %s\n' "$LAST_CERT_KEY"
+	return 0
+}
+
 configure_nginx_projects() {
 	_generate_op_id
 	local mode="${1:-standard}"
@@ -190,17 +206,11 @@ configure_nginx_projects() {
 	old_json=$(_get_project_json "$domain")
 	local cert="$SSL_CERTS_BASE_DIR/$domain.cer"
 	if [ -f "$cert" ] || [ "$method" = "reuse" ]; then
+		TX_SCREEN_SILENT="true"
 		snapshot_project_json "$domain" "$json"
 		if _apply_project_transaction "$domain" "$json" "$old_json" "$mode"; then
 			log_message SUCCESS "配置已保存。"
-			if [ -n "$LAST_CERT_ELAPSED" ]; then printf '%b' "\n申请耗时: ${LAST_CERT_ELAPSED}\n"; fi
-			if [ -n "$LAST_CERT_CERT" ] && [ -n "$LAST_CERT_KEY" ]; then
-				printf '%b' "证书路径: ${LAST_CERT_CERT}\n"
-				printf '%b' "私钥路径: ${LAST_CERT_KEY}\n"
-			fi
-			if [ "$mode" != "cert_only" ]; then
-				printf '%b' "\n网站已上线: https://${domain}\n"
-			fi
+			_print_cert_result_summary "$domain" "$mode"
 		else
 			log_message WARN "配置失败，已执行回滚。"
 		fi

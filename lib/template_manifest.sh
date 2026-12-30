@@ -118,8 +118,8 @@ tm_ensure_template_manifest_available() {
 
 tm_manifest_query() {
   if [ "$#" -gt 0 ]; then
-    jq -r "$@" <<<"${TEMPLATE_MANIFEST_CACHE:-{}}"
+    jq -r "$@" <<<"${TEMPLATE_MANIFEST_CACHE:-"{}"}"
   else
-    jq -r . <<<"${TEMPLATE_MANIFEST_CACHE:-{}}"
+    jq -r . <<<"${TEMPLATE_MANIFEST_CACHE:-"{}"}"
   fi
 }

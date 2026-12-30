@@ -97,3 +97,38 @@ EOF
   [[ "$output" == *"second=0"* ]]
   [[ "$output" == *"third=1"* ]]
 }
+
+@test "issue certificate keeps OP_ID for dns precheck cache" {
+  tmp_script=$(mktemp /tmp/nginx.dns.precheck.opid.XXXXXX.sh)
+  cat >"$tmp_script" <<"EOF"
+set -euo pipefail
+export PATH="/usr/local/bin:/usr/bin:/bin"
+
+SCRIPT_PATH="$REPO_ROOT/nginx.sh"
+LIB_PATH=$(mktemp /tmp/nginx.dns.precheck.opid.lib.XXXXXX.sh)
+sed '$d' "$SCRIPT_PATH" >"$LIB_PATH"
+
+realpath() { printf '%s\n' "$REPO_ROOT/nginx.sh"; }
+
+source "$LIB_PATH"
+
+log_message() { printf '%s\n' "$2"; }
+get_vps_ip() { VPS_IP="1.2.3.4"; }
+dig() { printf '%s\n' "1.2.3.4"; return 0; }
+_prompt_update_cf_ips_if_missing() { return 1; }
+_require_safe_path() { return 0; }
+
+OP_ID="op-1"
+cert=$(mktemp)
+key=$(mktemp)
+json=$(jq -n --arg c "$cert" --arg k "$key" \
+  '{domain:"example.com", acme_validation_method:"reuse", cert_file:$c, key_file:$k}')
+_issue_and_install_certificate "$json" >/dev/null 2>&1
+printf 'op_id=%s\n' "$OP_ID"
+rm -f "$cert" "$key"
+EOF
+  run /bin/bash "$tmp_script"
+  rm -f "$tmp_script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"op_id=op-1"* ]]
+}

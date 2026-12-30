@@ -1613,7 +1613,7 @@ _ensure_nginx_in_path() {
 # 首次安装的分段标题：屏幕只留阶段名，详细输出进日志。
 _stage() {
 	local index="$1" total="$2" title="$3"
-	printf '\n%b◆ 阶段 %s/%s · %s%b\n' "$CYAN" "$index" "$total" "$title" "$NC"
+	printf '\n %b[%s/%s]%b %s\n' "$CYAN" "$index" "$total" "$NC" "$title"
 }
 
 check_dependencies() {
@@ -1668,14 +1668,14 @@ install_dependencies() {
 	if ((${#missing_deps[@]} > 0)); then
 		missing_display=$(printf '%s ' "${missing_deps[@]}")
 		missing_display="${missing_display% }"
-		log_message WARN "缺少依赖：${missing_display}，开始自动安装"
 		if [ "${JB_NONINTERACTIVE:-false}" = "true" ]; then
 			log_message ERROR "非交互模式禁止自动安装依赖"
 			return 1
 		fi
 		local apt_log
 		apt_log=$(mktemp /tmp/nginx_deps.XXXXXX.log 2>/dev/null || printf '%s' "/tmp/nginx_deps.log")
-		_stage 2 5 "安装缺失依赖（${missing_display}）"
+		_stage 2 5 "安装缺失依赖"
+		log_message WARN "缺少依赖：${missing_display}，开始自动安装"
 		_wait_apt_lock 60 || return 1
 		log_message INFO "刷新软件源…"
 		if _run_in_group_with_timeout 300 sudo -n "${apt_env[@]}" apt-get update >"$apt_log" 2>&1 ||
@@ -1893,19 +1893,24 @@ _ensure_stream_module_available() {
 	if _stream_module_available; then
 		return 0
 	fi
-	log_message WARN "检测到当前 Nginx 缺少 stream 模块，正在尝试自动安装..."
 	if [ "${JB_NONINTERACTIVE:-false}" = "true" ]; then
 		log_message ERROR "非交互模式下无法自动安装 stream 模块"
 		return 1
 	fi
+	log_message WARN "检测到当前 Nginx 缺少 stream 模块，正在尝试自动安装..."
 	local -a apt_env=(env DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none NEEDRESTART_MODE=a)
 	local -a apt_opts=(-y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
-	if ! run_cmd 300 sudo -n "${apt_env[@]}" apt-get update || ! run_cmd 300 sudo -n "${apt_env[@]}" apt-get install "${apt_opts[@]}" libnginx-mod-stream; then
-		if ! run_cmd 300 "${apt_env[@]}" apt-get update || ! run_cmd 300 "${apt_env[@]}" apt-get install "${apt_opts[@]}" libnginx-mod-stream; then
-			log_message ERROR "安装 stream 模块失败（libnginx-mod-stream）"
+	local apt_log
+	apt_log=$(mktemp /tmp/nginx_stream.XXXXXX.log 2>/dev/null || printf '%s' "/tmp/nginx_stream.log")
+	if ! run_cmd 300 sudo -n "${apt_env[@]}" apt-get update >"$apt_log" 2>&1 || ! run_cmd 300 sudo -n "${apt_env[@]}" apt-get install "${apt_opts[@]}" libnginx-mod-stream >>"$apt_log" 2>&1; then
+		if ! run_cmd 300 "${apt_env[@]}" apt-get update >"$apt_log" 2>&1 || ! run_cmd 300 "${apt_env[@]}" apt-get install "${apt_opts[@]}" libnginx-mod-stream >>"$apt_log" 2>&1; then
+			log_message ERROR "安装 stream 模块失败（libnginx-mod-stream），最后 5 行输出:"
+			tail -n 5 "$apt_log" 2>/dev/null || true
+			rm -f "$apt_log"
 			return 1
 		fi
 	fi
+	rm -f "$apt_log"
 	if _stream_module_available; then
 		log_message SUCCESS "stream 模块已就绪。"
 		return 0
@@ -3190,7 +3195,7 @@ _run_acme_issue_command() {
 	local log_temp
 	log_temp=$(mktemp /tmp/acme_cmd_log.XXXXXX)
 	chmod 600 "$log_temp"
-	printf '%b' "${YELLOW}正在通信 (约 30-60 秒,请勿中断)... ${NC}"
+	printf '%b' "${YELLOW}正在通信（约 30-60 秒，请勿中断）...${NC} "
 	run_cmd 90 "${cmd_ref[@]}" >"$log_temp" 2>&1 &
 	local pid=$!
 	local spinstr="|/-\\"
@@ -3202,6 +3207,7 @@ _run_acme_issue_command() {
 		printf "\b\b\b\b\b\b"
 	done
 	printf "    \b\b\b\b"
+	printf '\n'
 	wait $pid
 	# shellcheck disable=SC2034
 	ret_ref=$?
@@ -3240,7 +3246,8 @@ _install_certificate_files() {
 }
 
 _issue_and_install_certificate() {
-	_generate_op_id
+	# 同一操作内沿用外层 OP_ID：DNS 预检缓存按 OP_ID+域名 命中，重置会让同一域名预检两遍
+	if [ -z "${OP_ID:-}" ]; then _generate_op_id; fi
 	local json="${1:-}"
 	local domain
 	local method
@@ -3298,7 +3305,7 @@ _issue_and_install_certificate() {
 	local start_ts
 	start_ts=$(date +%s)
 
-	log_message INFO "正在为 $domain 申请证书 ($method, CA: ${ca})..."
+	log_message INFO "正在为 $domain 申请证书（$method，CA: ${ca_selector}）..."
 	local cmd=("$ACME_BIN" --issue --force --ecc -d "$domain" --server "$ca" --log)
 	[ "$wildcard" = "y" ] && cmd+=("-d" "*.$domain")
 
@@ -3338,7 +3345,7 @@ _issue_and_install_certificate() {
 	local log_temp
 	log_temp=$(mktemp /tmp/acme_cmd_log.XXXXXX)
 	chmod 600 "$log_temp"
-	printf '%b' "${YELLOW}正在通信 (约 30-60 秒,请勿中断)... ${NC}"
+	printf '%b' "${YELLOW}正在通信（约 30-60 秒，请勿中断）...${NC} "
 	run_cmd 90 "${cmd[@]}" >"$log_temp" 2>&1 &
 	local pid=$!
 	local spinstr="|/-\\"
@@ -3350,12 +3357,12 @@ _issue_and_install_certificate() {
 		printf "\b\b\b\b\b\b"
 	done
 	printf "    \b\b\b\b"
+	printf '\n'
 	wait $pid
 	local ret=$?
 	_cleanup_http01_challenge "$temp_conf_created" "$temp_conf" "$stopped_svc"
 
 	if [ $ret -ne 0 ]; then
-		printf '%b' "\n"
 		log_message ERROR "申请失败: $domain"
 		printf '%b' "${CYAN}─── 错误详情（已脱敏） ───${NC}\n"
 		_mask_sensitive_data <"$log_temp"
@@ -3730,7 +3737,7 @@ _autodetect_remote_backend_target() {
 }
 
 _prompt_backend_target_for_project() {
-	local cur="${1:-{}}"
+	local cur="${1:-"{}"}"
 	local name="${2:-}"
 	local fallback_port="${3:-}"
 	local type="local_port"
@@ -3823,7 +3830,7 @@ _prompt_backend_target_for_project() {
 _gather_project_details() {
 	exec 3>&1
 	exec 1>&2
-	local cur="${1:-{}}"
+	local cur="${1:-"{}"}"
 	local cur_compact="$cur"
 	cur_compact="${cur_compact//$'\r'/}"
 	cur_compact="${cur_compact//$'\n'/}"
@@ -4230,6 +4237,7 @@ _handle_reconfigure_project() {
 	fi
 	log_message INFO "正在重配 $d ..."
 	_generate_op_id
+	TX_SCREEN_SILENT="true"
 	local port
 	local mode=""
 	port=$(jq -r .resolved_port <<<"$cur")
@@ -4263,14 +4271,7 @@ _handle_reconfigure_project() {
 				fi
 			fi
 			printf '%b' "已完成：项目重配成功 ${d} -> ${new_domain}\n"
-			if [ -n "$LAST_CERT_ELAPSED" ]; then printf '%b' "申请耗时: ${LAST_CERT_ELAPSED}\n"; fi
-			if [ -n "$LAST_CERT_CERT" ] && [ -n "$LAST_CERT_KEY" ]; then
-				printf '%b' "证书路径: ${LAST_CERT_CERT}\n"
-				printf '%b' "私钥路径: ${LAST_CERT_KEY}\n"
-			fi
-			if [ "$mode" != "cert_only" ]; then
-				printf '%b' "网站已上线: https://${new_domain}\n"
-			fi
+			_print_cert_result_summary "$new_domain" "$mode"
 			printf '%b' "已重载 Nginx。\n"
 			press_enter_to_continue
 			return
@@ -4282,14 +4283,7 @@ _handle_reconfigure_project() {
 	fi
 	if _apply_project_transaction "$d" "$new" "$old_json" "$mode"; then
 		printf '%b' "已完成：项目重配成功 ${d}\n"
-		if [ -n "$LAST_CERT_ELAPSED" ]; then printf '%b' "申请耗时: ${LAST_CERT_ELAPSED}\n"; fi
-		if [ -n "$LAST_CERT_CERT" ] && [ -n "$LAST_CERT_KEY" ]; then
-			printf '%b' "证书路径: ${LAST_CERT_CERT}\n"
-			printf '%b' "私钥路径: ${LAST_CERT_KEY}\n"
-		fi
-		if [ "$mode" != "cert_only" ]; then
-			printf '%b' "网站已上线: https://$(jq -r .domain <<<"$new")\n"
-		fi
+		_print_cert_result_summary "$(jq -r .domain <<<"$new")" "$mode"
 		printf '%b' "已重载 Nginx。\n"
 	else
 		printf '%b' "操作失败：项目重配失败 ${d}\n"
@@ -5508,7 +5502,11 @@ main() {
 	if ! acquire_http_lock; then return 1; fi
 	local first_install="false"
 	if ! _ensure_nginx_in_path; then first_install="true"; fi
-	if [ "$first_install" = "true" ]; then _stage 1 5 "检查系统与依赖"; fi
+	if [ "$first_install" = "true" ]; then
+		printf '\n%s\n' "VPS-Kit Nginx 首次安装"
+		printf '%b\n' "${CYAN}$(generate_line "$(_nginx_rule_width)" "─")${NC}"
+		_stage 1 5 "检查系统与依赖"
+	fi
 	if ! check_root; then return 1; fi
 	if ! check_os_compatibility; then return 1; fi
 	if ! check_dependencies; then
@@ -5563,6 +5561,8 @@ main() {
 
 	if [ "$first_install" = "true" ]; then
 		_stage 5 5 "进入面板"
+		printf '%b\n' "${CYAN}$(generate_line "$(_nginx_rule_width)" "─")${NC}"
+		printf ' %b✔%b 初始化完成，即将进入管理面板\n' "$GREEN" "$NC"
 	fi
 	local menu_rc=0
 	if main_menu; then

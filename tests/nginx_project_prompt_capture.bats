@@ -72,3 +72,22 @@ teardown() {
   ' _ "$LIB_PATH"
   [ "$status" -eq 0 ]
 }
+
+@test "_gather_project_details 传入 {} 时不误报损坏的项目配置 JSON" {
+  run bash -c '
+    set -euo pipefail
+    source "$1"
+    JB_NONINTERACTIVE="false"
+    IS_INTERACTIVE_MODE="true"
+    log_file="$(mktemp /tmp/nginx.prompt.warn.XXXXXX)"
+    log_message() { printf "%s\n" "$2" >>"$log_file"; }
+    prompt_input() { printf "%s\n" "example.com"; }
+    _detect_reusable_wildcard_cert() { printf "%s\t%s\t%s\n" "false" "" ""; }
+    _resolve_mcp_token_from_json() { printf "%s" ""; }
+    _build_project_payload_json() { printf "{}\n"; }
+    _gather_project_details "{}" "true" "cert_only" >/dev/null
+    ! grep -q "损坏的项目配置" "$log_file"
+    rm -f "$log_file"
+  ' _ "$LIB_PATH"
+  [ "$status" -eq 0 ]
+}
